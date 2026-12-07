@@ -2105,12 +2105,12 @@ function b64UrlToUint8(b64) {
 }
 async function bildirimAboneliginiKaydet(sub) {
   const j = sub.toJSON();
-  const r = await fetch(`${SB_URL}/rest/v1/push_abonelik?on_conflict=endpoint`, {
+  const r = await fetch(`${SB_URL}/rest/v1/push_abonelik`, {
     method: 'POST',
-    headers: { ...HDR, Prefer: 'resolution=ignore-duplicates,return=minimal' },
+    headers: { ...HDR, Prefer: 'return=minimal' },
     body: JSON.stringify({ danisan_id: mevcutDanisanId, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth })
   });
-  if (!r.ok) { let t = ''; try { t = (await r.text()).slice(0, 160); } catch (_) {} throw new Error('Kayıt başarısız (' + r.status + ') ' + t); }
+  if (!r.ok && r.status !== 409) { let t = ''; try { t = (await r.text()).slice(0, 160); } catch (_) {} throw new Error('Kayıt başarısız (' + r.status + ') ' + t); }
 }
 async function bildirimAbonelikYenile() { // izin zaten verilmişse sessizce aboneliği güncel tut
   try {
@@ -2143,14 +2143,14 @@ async function bildirimAc() {
 async function bildirimTest() {
   const msg = e('bildirim-mesaj');
   const yaz = (t, renk) => { if (msg) { msg.textContent = t; msg.style.color = renk; msg.style.fontWeight = '700'; msg.style.lineHeight = '1.5'; msg.style.wordBreak = 'break-word'; } };
-  yaz('Kontrol ediliyor... (sürüm 2)', '#888');
+  yaz('Kontrol ediliyor... (sürüm 3)', '#888');
   try {
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64UrlToUint8(VAPID_PUBLIC_KEY) });
     await bildirimAboneliginiKaydet(sub);
     await reg.showNotification('DiyetTakip', { body: 'Bildirimler bu cihazda çalışıyor ✓', icon: 'apple-touch-icon.png', tag: 'test' });
-    yaz('✓ Cihaz sunucuya kaydedildi (sürüm 2)', '#1e8449');
+    yaz('✓ Cihaz sunucuya kaydedildi (sürüm 3)', '#1e8449');
   } catch (err) { yaz('HATA: ' + (err && err.message ? err.message : 'bilinmeyen'), '#c0392b'); }
 }
 function profilBildirimBolumuOlustur() {
