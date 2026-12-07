@@ -572,6 +572,7 @@ body { font-family: var(--font); color: var(--renk-metin); background: var(--ren
           <div class="hata-mesaj" id="ayar-hesap-mesaj" style="margin-top:8px;"></div>
         </div>
       </div>
+      <div id="bildirim-ayar-bolum"></div>
       <div class="ayar-bolum">
         <div class="ayar-baslik">🎨 Uygulama Görünümü</div>
 
@@ -1909,21 +1910,27 @@ function seansEkstraMetni(s0) { // ödemesiz devam eden danışana gösterilen k
   if (s.paket && s.hak === 0 && s.ekstra > 0) return 'Ödeme yapmadınız. Ekstra ' + s.ekstra + ' seanstasınız. Lütfen ödemenizi gerçekleştiriniz.';
   return null;
 }
-function seansUyariMetni(s0) {
+// Mesaj şablonu: {ad} = danışanın adı, {tarih} = tahmini ödeme tarihi
+function seansMesajBicimle(sablon, s0, ad) {
+  const s = sNormal(s0);
+  const m = (sablon && String(sablon).trim()) ? String(sablon) : SEANS_MSG_TAMAM;
+  return m.replace(/\{tarih\}/g, sTarihTR(s.odeme)).replace(/\{ad\}/g, ad || '');
+}
+function seansUyariMetni(s0, sablon, ad) {
   const s = sNormal(s0);
   if (seansEkstraMetni(s)) return seansEkstraMetni(s);
   if (s.hak === 1 && s.odeme) return seansMsgSon1(s.odeme);
-  if (s.paket && s.hak === 0) return SEANS_MSG_TAMAM;
+  if (s.paket && s.hak === 0) return seansMesajBicimle(sablon, s, ad);
   return null;
 }
 // Her gün 13:00'te çalışan bildirim kuralı: gönderilecek metin ya da null
-function seansBildirimMesaji(s0, bugun) {
+function seansBildirimMesaji(s0, bugun, sablon, ad) {
   const s = sNormal(s0);
   if (!s.paket || s.bil.gun === bugun) return null;           // bugün zaten gitti
   // "son 1 seans hakkı" bildirimi kaldırıldı; yalnızca 4. seans tamamlanınca bildirim gider
   if (s.hak === 0) {
     const gecti = s.odeme ? sGunFarki(bugun, s.odeme) < 0 : true;
-    if (!s.bil.tamam || gecti) return SEANS_MSG_TAMAM;          // ilk gün 1 kez, sonra ödeme tarihi geçince her gün
+    if (!s.bil.tamam || gecti) return seansMesajBicimle(sablon, s, ad);          // ilk gün 1 kez, sonra ödeme tarihi geçince her gün
   }
   return null;
 }
@@ -2076,7 +2083,8 @@ async function seansIslem(id, tip, arg) {
 function seansKartiDanisan(d) {
   const s = sNormal((d.sinirlar || {})._seans);
   if (s.gun === null && !s.paket) return '';
-  const uyari = seansUyariMetni(s);
+  const bAy = (typeof ayarlar !== 'undefined' && ayarlar.bildirim) || {};
+  const uyari = seansUyariMetni(s, bAy.mesajTamam, (d.ad || '').split(' ')[0]);
   const hakRenk = s.hak === 0 ? '#c0392b' : s.hak === 1 ? '#e65100' : 'var(--renk-ana)';
   let govde = '';
   if (s.paket && s.hak > 0) {
@@ -2205,6 +2213,47 @@ function profilBildirimBolumuOlustur() {
       <button class="btn-ana" onclick="bildirimAc()">🔔 Bildirimleri Aç</button>`;
   }
   el.innerHTML = `<div class="ayar-bolum"><div class="ayar-baslik">🔔 Bildirimler</div><div style="padding:14px;">${icerik}<div id="bildirim-mesaj" style="margin-top:8px;font-size:12px;text-align:center;"></div></div></div>`;
+}
+
+// ===== DİYETİSYEN BİLDİRİM AYARLARI =====
+function bildirimAyarVarsayilan() { return { acik: true, saat: '13:00', mesajTamam: SEANS_MSG_TAMAM }; }
+function bildirimAyarOlustur() {
+  const el = e('bildirim-ayar-bolum'); if (!el) return;
+  const b = Object.assign(bildirimAyarVarsayilan(), ayarlar.bildirim || {});
+  let saatler = '';
+  for (let m = 0; m < 1440; m += 30) {
+    const t = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+    saatler += `<option value="${t}" ${t === b.saat ? 'selected' : ''}>${t}</option>`;
+  }
+  const mesaj = String(b.mesajTamam || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  el.innerHTML = `<div class="ayar-bolum"><div class="ayar-baslik">🔔 Bildirim Ayarları</div><div style="padding:14px;">
+    <div class="ayar-satir" style="padding-left:0;padding-right:0;">
+      <div><div class="ayar-etiket">Otomatik bildirimler</div><div class="ayar-aciklama">Kapatırsanız danışanlara telefon bildirimi gitmez</div></div>
+      <input type="checkbox" id="bildirim-acik" ${b.acik !== false ? 'checked' : ''} style="width:22px;height:22px;" />
+    </div>
+    <div class="alan-grubu"><div class="alan-etiket">Bildirim saati (her gün bu saatten sonra gönderilir)</div>
+      <select class="giris-alani" id="bildirim-saat">${saatler}</select></div>
+    <div class="alan-grubu"><div class="alan-etiket">4 seans tamamlanınca giden mesaj</div>
+      <textarea class="giris-alani" id="bildirim-mesaj-tamam" rows="4" maxlength="300" style="resize:vertical;line-height:1.5;">${mesaj}</textarea>
+      <div style="font-size:11px;color:var(--renk-metin2);margin-top:4px;line-height:1.5;">İsterseniz yazının içine <b>{ad}</b> (danışanın adı) ve <b>{tarih}</b> (tahmini ödeme tarihi) ekleyebilirsiniz. Örnek: Merhaba {ad}, ödemenizi {tarih} tarihine kadar yapabilirsiniz.</div></div>
+    <div style="display:flex;gap:8px;"><button class="btn-ana" style="flex:1;" onclick="bildirimAyarKaydet()">Kaydet</button>
+      <button class="btn-ikincil" style="flex:1;" onclick="bildirimMesajVarsayilan()">Varsayılan mesaj</button></div>
+    <div id="bildirim-ayar-mesaj" style="margin-top:8px;font-size:12px;text-align:center;"></div>
+  </div></div>`;
+}
+function bildirimMesajVarsayilan() { const t = e('bildirim-mesaj-tamam'); if (t) t.value = SEANS_MSG_TAMAM; }
+async function bildirimAyarKaydet() {
+  const msg = e('bildirim-ayar-mesaj');
+  const yaz = (t, renk) => { if (msg) { msg.textContent = t; msg.style.color = renk; } };
+  const mesaj = (e('bildirim-mesaj-tamam').value || '').trim();
+  if (!mesaj) { yaz('Mesaj boş olamaz.', '#c0392b'); return; }
+  const eski = ayarlar.bildirim;
+  ayarlar.bildirim = { acik: e('bildirim-acik').checked, saat: e('bildirim-saat').value, mesajTamam: mesaj };
+  try {
+    const r = await sbPatch('ayarlar', 'id=eq.1', { veri: { ...ayarlar, besinler: BESINLER } });
+    if (!Array.isArray(r) || !r.length) throw new Error('kayit');
+    yaz('✓ Kaydedildi. Bildirimler ' + ayarlar.bildirim.saat + ' saatinden sonra gönderilir.', '#1e8449');
+  } catch (err) { ayarlar.bildirim = eski; yaz('Kaydedilemedi, tekrar deneyin.', '#c0392b'); }
 }
 // ===== SEANS & ÖDEME ARAYÜZÜ SONU =====
 
@@ -2344,7 +2393,7 @@ function ekranGoster(id) {
   document.querySelectorAll('.ekran').forEach(el=>el.classList.remove('aktif'));
   const h=e('ekran-'+id); if(h)h.classList.add('aktif');
   if(id==='admin')danisanListesiOlustur();
-  if(id==='ayarlar'){ayarlariUygula();besinDuzenleOlustur();}
+  if(id==='ayarlar'){ayarlariUygula();besinDuzenleOlustur();bildirimAyarOlustur();}
 }
 function danisanGirisYap(d) {
   mevcutDanisanId = d.id;
