@@ -2107,7 +2107,7 @@ async function bildirimAboneliginiKaydet(sub) {
   const j = sub.toJSON();
   const r = await fetch(`${SB_URL}/rest/v1/push_abonelik?on_conflict=endpoint`, {
     method: 'POST',
-    headers: { ...HDR, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    headers: { ...HDR, Prefer: 'resolution=ignore-duplicates,return=minimal' },
     body: JSON.stringify({ danisan_id: mevcutDanisanId, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth })
   });
   if (!r.ok) { let t = ''; try { t = (await r.text()).slice(0, 160); } catch (_) {} throw new Error('Kayıt başarısız (' + r.status + ') ' + t); }
