@@ -2141,14 +2141,17 @@ async function bildirimAc() {
   }
 }
 async function bildirimTest() {
+  const msg = e('bildirim-mesaj');
+  const yaz = (t, renk) => { if (msg) { msg.textContent = t; msg.style.color = renk; msg.style.fontWeight = '700'; msg.style.lineHeight = '1.5'; msg.style.wordBreak = 'break-word'; } };
+  yaz('Kontrol ediliyor... (sürüm 2)', '#888');
   try {
     const reg = await navigator.serviceWorker.ready;
     let sub = await reg.pushManager.getSubscription();
     if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64UrlToUint8(VAPID_PUBLIC_KEY) });
     await bildirimAboneliginiKaydet(sub);
     await reg.showNotification('DiyetTakip', { body: 'Bildirimler bu cihazda çalışıyor ✓', icon: 'apple-touch-icon.png', tag: 'test' });
-    bildirimGoster('✓ Cihaz kaydı güncellendi', 'basarili', 2500);
-  } catch (err) { bildirimGoster('Hata: ' + (err && err.message ? err.message : 'bilinmeyen'), 'uyari', 6000); }
+    yaz('✓ Cihaz sunucuya kaydedildi (sürüm 2)', '#1e8449');
+  } catch (err) { yaz('HATA: ' + (err && err.message ? err.message : 'bilinmeyen'), '#c0392b'); }
 }
 function profilBildirimBolumuOlustur() {
   const el = e('profil-bildirim-bolum'); if (!el) return;
