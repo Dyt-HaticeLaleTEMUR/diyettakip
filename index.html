@@ -1412,7 +1412,7 @@ function listemiOlusturAsil() {
   const d = danisanlar.find(c=>c.id===mevcutDanisanId); if(!d) return;
   const el = e('listem-icerik'); if(!el) return;
   const baslikEl = e('listem-baslik');
-  if(baslikEl) baslikEl.textContent = d.ad.split(' ')[0]+"'nin Listesi";
+  if(baslikEl) baslikEl.textContent = ismeIyelik(d.ad);
 
   // PDF veya fotoğraf varsa göster
   if (d.liste_pdf) {
@@ -1936,6 +1936,14 @@ function seansBildirimIsaretle(s0, bugun) {
 }
 // ===== SEANS ÇEKİRDEĞİ SONU =====
 
+// "Enis'in Listesi", "Ayşe'nin Listesi": ünlü uyumuna göre tamlama eki
+function ismeIyelik(ad) {
+  const ilk = (ad || '').trim().split(/\s+/)[0]; if (!ilk) return 'Listem';
+  const k = ilk.toLocaleLowerCase('tr'), unluler = 'aeıioöuü';
+  let son = ''; for (let i = k.length - 1; i >= 0; i--) { if (unluler.indexOf(k[i]) >= 0) { son = k[i]; break; } }
+  const ek = { a: 'ın', 'ı': 'ın', e: 'in', i: 'in', o: 'un', u: 'un', 'ö': 'ün', 'ü': 'ün' }[son] || 'in';
+  return ilk + "'" + (unluler.indexOf(k[k.length - 1]) >= 0 ? 'n' : '') + ek + ' Listesi';
+}
 // ===== SEANS & ÖDEME ARAYÜZÜ =====
 const VAPID_PUBLIC_KEY = 'BDK3FkpiYx7_ppQ6z-2Imd4NuHFcZxakObDDAzbbdrTU5gdB2u4KMoiEL8Y1iPINX7WA9live-L7e0JpnINTicI';
 
@@ -2341,7 +2349,7 @@ function ekranGoster(id) {
 function danisanGirisYap(d) {
   mevcutDanisanId = d.id;
   seciliGunIndex = null; // Giriş yapınca bugüne dön
-  e('danisan-karsilama').textContent = d.ad.split(' ')[0] + "'nin Listesi";
+  e('danisan-karsilama').textContent = ismeIyelik(d.ad);
   danisanTablosunuOlustur();
   takipGridiOlustur();
   hedefGridiOlustur();
