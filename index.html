@@ -1811,14 +1811,17 @@ function sIlkSeansTarihi(gun, bugun) {
 }
 
 function seansBos() {
-  return { gun: null, hak: 0, paket: false, sonraki: null, odeme: null, log: [], ekstra: 0, bil: { son1: false, tamam: false, gun: null }, onceki: null };
+  return { gun: null, hak: 0, paket: false, sonraki: null, odeme: null, log: [], ekstra: 0, v: 2, bil: { son1: false, tamam: false, gun: null }, onceki: null };
 }
 function sKopya(s) { return JSON.parse(JSON.stringify(s)); }
 function sNormal(s) {
-  const b = seansBos(); const k = Object.assign(b, s || {});
+  const eskiKayit = !!(s && s.v !== 2);               // sürüm 2 öncesi: ödeme tarihi = son seans günüydü
+  const b = seansBos(); const k = Object.assign(b, s || {}); k.v = 2;
   k.bil = Object.assign({ son1: false, tamam: false, gun: null }, k.bil || {});
   k.log = Array.isArray(k.log) ? k.log : [];
   k.ekstra = Math.max(0, parseInt(k.ekstra, 10) || 0);
+  if (eskiKayit && k.paket && k.hak === 0 && k.odeme) k.odeme = sTarihEkle(k.odeme, 7); // eski kayıt: son seans + 1 hafta
+  if (k.hak >= 1 && k.sonraki) sYenile(k);                // hak varken tarih her zaman güncel kurala göre hesaplanır
   return k;
 }
 function sYenile(s) { // kalan hak >= 1 ise tahmini ödeme = son (4.) seansın tarihi + 1 hafta
