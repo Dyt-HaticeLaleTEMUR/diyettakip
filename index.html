@@ -2105,11 +2105,12 @@ function b64UrlToUint8(b64) {
 }
 async function bildirimAboneliginiKaydet(sub) {
   const j = sub.toJSON();
-  await fetch(`${SB_URL}/rest/v1/push_abonelik?on_conflict=endpoint`, {
+  const r = await fetch(`${SB_URL}/rest/v1/push_abonelik?on_conflict=endpoint`, {
     method: 'POST',
     headers: { ...HDR, Prefer: 'resolution=merge-duplicates,return=minimal' },
     body: JSON.stringify({ danisan_id: mevcutDanisanId, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth })
   });
+  if (!r.ok) { let t = ''; try { t = (await r.text()).slice(0, 160); } catch (_) {} throw new Error('Kayıt başarısız (' + r.status + ') ' + t); }
 }
 async function bildirimAbonelikYenile() { // izin zaten verilmişse sessizce aboneliği güncel tut
   try {
@@ -2142,8 +2143,12 @@ async function bildirimAc() {
 async function bildirimTest() {
   try {
     const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64UrlToUint8(VAPID_PUBLIC_KEY) });
+    await bildirimAboneliginiKaydet(sub);
     await reg.showNotification('DiyetTakip', { body: 'Bildirimler bu cihazda çalışıyor ✓', icon: 'apple-touch-icon.png', tag: 'test' });
-  } catch (err) { bildirimGoster('Test bildirimi gösterilemedi', 'uyari', 3000); }
+    bildirimGoster('✓ Cihaz kaydı güncellendi', 'basarili', 2500);
+  } catch (err) { bildirimGoster('Hata: ' + (err && err.message ? err.message : 'bilinmeyen'), 'uyari', 6000); }
 }
 function profilBildirimBolumuOlustur() {
   const el = e('profil-bildirim-bolum'); if (!el) return;
