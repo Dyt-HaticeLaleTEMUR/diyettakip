@@ -533,6 +533,7 @@ body { font-family: var(--font); color: var(--renk-metin); background: var(--ren
         </div>
       </div>
       <!-- Renk ayarları JS ile buraya eklenir -->
+      <div id="profil-bildirim-bolum"></div>
       <div id="profil-renk-bolum"></div>
     </div>
     <div class="alt-nav">
@@ -1407,7 +1408,7 @@ async function listeKaydet() {
   bildirimGoster('✓ Liste kaydedildi!', 'basarili', 2500);
 }
 
-function listemiOlustur() {
+function listemiOlusturAsil() {
   const d = danisanlar.find(c=>c.id===mevcutDanisanId); if(!d) return;
   const el = e('listem-icerik'); if(!el) return;
   const baslikEl = e('listem-baslik');
@@ -1786,6 +1787,390 @@ function degisimAra(metin){
   sonucEl.innerHTML=sonuclar||`<div style="text-align:center;padding:30px;color:var(--renk-metin2);font-size:14px;">Sonuç bulunamadı</div>`;
 }
 
+// <SEANS-BASLA>
+// ===== SEANS ÇEKİRDEĞİ (uygulama ve sunucu fonksiyonu aynı kodu kullanır) =====
+// Tarihler hep 'YYYY-MM-DD' metnidir (yerel gün). Saat dilimi kayması olmasın diye öğlen 12:00 ile hesaplanır.
+const SEANS_PAKET_HAK = 4;
+const SEANS_AYLAR_TR = ['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
+const SEANS_GUNLER_TR = ['Pazartesi','Salı','Çarşamba','Perşembe','Cuma','Cumartesi','Pazar'];
+
+function sTarihNesne(str) { const p = str.split('-').map(Number); return new Date(p[0], p[1]-1, p[2], 12, 0, 0); }
+function sTarihStr(d) {
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+function sTarihEkle(str, gun) { const d = sTarihNesne(str); d.setDate(d.getDate() + gun); return sTarihStr(d); }
+function sGunFarki(a, b) { return Math.round((sTarihNesne(b) - sTarihNesne(a)) / 86400000); } // a'dan b'ye gün sayısı
+function sHaftaGunu(str) { const g = sTarihNesne(str).getDay(); return g === 0 ? 6 : g - 1; } // Pzt=0 ... Paz=6
+function sTarihTR(str) { if (!str) return '-'; const p = str.split('-'); return p[2] + '.' + p[1] + '.' + p[0]; }
+function sTarihUzun(str) { const d = sTarihNesne(str); return d.getDate() + ' ' + SEANS_AYLAR_TR[d.getMonth()] + ' ' + SEANS_GUNLER_TR[sHaftaGunu(str)]; }
+// bugünden itibaren (dahil) seçilen haftanın gününe denk gelen ilk tarih
+function sIlkSeansTarihi(gun, bugun) {
+  if (gun === null || gun === undefined) return bugun;
+  const fark = (gun - sHaftaGunu(bugun) + 7) % 7;
+  return sTarihEkle(bugun, fark);
+}
+
+function seansBos() {
+  return { gun: null, hak: 0, paket: false, sonraki: null, odeme: null, log: [], bil: { son1: false, tamam: false, gun: null }, onceki: null };
+}
+function sKopya(s) { return JSON.parse(JSON.stringify(s)); }
+function sNormal(s) {
+  const b = seansBos(); const k = Object.assign(b, s || {});
+  k.bil = Object.assign({ son1: false, tamam: false, gun: null }, k.bil || {});
+  k.log = Array.isArray(k.log) ? k.log : [];
+  return k;
+}
+function sYenile(s) { // kalan hak >= 1 ise tahmini ödeme = 4. seansın (son hak) tarihi
+  if (s.hak >= 1 && s.sonraki) s.odeme = sTarihEkle(s.sonraki, 7 * (s.hak - 1));
+  return s;
+}
+function sKaydet(eski, yeni, tip, bugun, not) { // geri alma için önceki hali sakla + günlük
+  const snap = sKopya(eski); snap.onceki = null;
+  yeni.onceki = snap;
+  yeni.log.unshift({ t: bugun, tip: tip, hak: yeni.hak, not: not || '' });
+  yeni.log = yeni.log.slice(0, 40);
+  return yeni;
+}
+
+// Her işlem { s: yeniDurum } veya { hata: 'mesaj' } döndürür; gelen durumu değiştirmez.
+function seansGunSec(s0, gun, bugun) {
+  const s = sNormal(sKopya(s0)); const eski = sKopya(s);
+  s.gun = gun;
+  if (s.paket && s.hak > 0) { // paket sürerken gün değişirse sonraki seans yeni güne kayar
+    const bugunYapildi = s.log.length && s.log[0].tip === 'yapildi' && s.log[0].t === bugun;
+    s.sonraki = sIlkSeansTarihi(gun, bugunYapildi ? sTarihEkle(bugun, 1) : bugun);
+    sYenile(s);
+  }
+  return { s: sKaydet(eski, s, 'gun', bugun, SEANS_GUNLER_TR[gun]) };
+}
+function seansOdemeAl(s0, bugun) {
+  const s = sNormal(sKopya(s0)); const eski = sKopya(s);
+  const hakVardi = s.hak > 0;
+  s.hak += SEANS_PAKET_HAK; s.paket = true;
+  if (!hakVardi || !s.sonraki) s.sonraki = sIlkSeansTarihi(s.gun, bugun);
+  s.bil.son1 = false; s.bil.tamam = false;
+  sYenile(s);
+  return { s: sKaydet(eski, s, 'odeme', bugun) };
+}
+function seansYapildi(s0, bugun) {
+  const s = sNormal(sKopya(s0)); const eski = sKopya(s);
+  if (s.hak <= 0) return { hata: 'Seans hakkı yok. Önce "Ödeme Alındı" butonuna basın.' };
+  const planli = s.sonraki || bugun;
+  s.hak -= 1;
+  s.bil.son1 = false; s.bil.tamam = false;
+  if (s.hak === 0) { s.odeme = planli; s.sonraki = null; }
+  else { s.sonraki = sTarihEkle(planli, 7); sYenile(s); }
+  return { s: sKaydet(eski, s, 'yapildi', bugun) };
+}
+function seansErtelendi(s0, bugun) {
+  const s = sNormal(sKopya(s0)); const eski = sKopya(s);
+  if (s.hak <= 0 || !s.sonraki) return { hata: 'Ertelenecek seans yok. Önce ödeme alındı olarak işaretleyin.' };
+  s.sonraki = sTarihEkle(s.sonraki, 7);
+  sYenile(s);
+  return { s: sKaydet(eski, s, 'ertelendi', bugun) };
+}
+function seansTarihDegistir(s0, yeniTarih, bugun) {
+  const s = sNormal(sKopya(s0)); const eski = sKopya(s);
+  if (s.hak <= 0) return { hata: 'Aktif seans paketi yok.' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(yeniTarih || '')) return { hata: 'Geçerli bir tarih seçin.' };
+  s.sonraki = yeniTarih; sYenile(s);
+  return { s: sKaydet(eski, s, 'tarih', bugun, sTarihTR(yeniTarih)) };
+}
+function seansGeriAl(s0) {
+  const s = sNormal(sKopya(s0));
+  if (!s.onceki) return { hata: 'Geri alınacak işlem yok.' };
+  const geri = sNormal(sKopya(s.onceki));
+  geri.onceki = null;
+  geri.bil = { son1: false, tamam: false, gun: s.bil.gun };
+  return { s: geri };
+}
+
+const SEANS_MSG_TAMAM = '4 haftalık seans paketiniz tamamlandı. Yeni dönem planlamanız için ödemenizi gerçekleştirebilirsiniz.';
+function seansMsgSon1(odeme) { return 'Paketinizde son 1 seans hakkınız kaldı. Bir sonraki dönem ödemenizi ' + sTarihTR(odeme) + ' tarihine kadar tamamlayabilirsiniz.'; }
+
+// Danışan ekranında sürekli görünen uyarı (bayrak gerektirmez)
+function seansUyariMetni(s0) {
+  const s = sNormal(s0);
+  if (s.hak === 1 && s.odeme) return seansMsgSon1(s.odeme);
+  if (s.paket && s.hak === 0) return SEANS_MSG_TAMAM;
+  return null;
+}
+// Her gün 13:00'te çalışan bildirim kuralı: gönderilecek metin ya da null
+function seansBildirimMesaji(s0, bugun) {
+  const s = sNormal(s0);
+  if (!s.paket || s.bil.gun === bugun) return null;           // bugün zaten gitti
+  if (s.hak === 1 && s.odeme) {
+    const kalan = sGunFarki(bugun, s.odeme);
+    if (!s.bil.son1 || kalan === 3 || kalan === 2 || kalan === 1) return seansMsgSon1(s.odeme);
+  }
+  if (s.hak === 0) {
+    const gecti = s.odeme ? sGunFarki(bugun, s.odeme) < 0 : true;
+    if (!s.bil.tamam || gecti) return SEANS_MSG_TAMAM;          // ilk gün 1 kez, sonra ödeme tarihi geçince her gün
+  }
+  return null;
+}
+// Gönderim sonrası bayrakları işle
+function seansBildirimIsaretle(s0, bugun) {
+  const s = sNormal(sKopya(s0)); s.bil.gun = bugun;
+  if (s.hak === 1) s.bil.son1 = true;
+  if (s.hak === 0) s.bil.tamam = true;
+  return s;
+}
+// ===== SEANS ÇEKİRDEĞİ SONU =====
+
+// ===== SEANS & ÖDEME ARAYÜZÜ =====
+const VAPID_PUBLIC_KEY = 'BDK3FkpiYx7_ppQ6z-2Imd4NuHFcZxakObDDAzbbdrTU5gdB2u4KMoiEL8Y1iPINX7WA9live-L7e0JpnINTicI';
+
+async function sinirlarTazeBirlestir(id, mevcut, degisiklik) {
+  let taze = null;
+  try { const r = await sbGet('danisanlar', `id=eq.${id}&select=sinirlar`); if (Array.isArray(r) && r[0]) taze = r[0].sinirlar; } catch (err) {}
+  return Object.assign({}, taze || mevcut || {}, degisiklik || {});
+}
+
+// ---------- Diyetisyen: danışan detayındaki kart ----------
+function seansKartiAdmin(d) {
+  const s = sNormal((d.sinirlar || {})._seans);
+  const gunAd = s.gun !== null ? SEANS_GUNLER_TR[s.gun] : null;
+  const hakRenk = !s.paket ? 'var(--renk-metin2)' : s.hak === 0 ? '#c0392b' : s.hak === 1 ? '#e65100' : 'var(--renk-ana)';
+  const odemeBekliyor = s.paket && s.hak === 0;
+  const etiket = { odeme: '💳 Ödeme alındı (+4 hak)', yapildi: '✅ Seans gerçekleşti', ertelendi: '⏭ Seans ertelendi', gun: '🗓 Seans günü', tarih: '📆 Seans tarihi değişti' };
+  const log = s.log.slice(0, 6).map(l => `<div style="display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid var(--renk-sinir);font-size:12px;color:var(--renk-metin);"><span>${etiket[l.tip] || l.tip}${l.not ? ' · ' + l.not : ''}</span><span style="color:var(--renk-metin2);white-space:nowrap;">${sTarihTR(l.t)}</span></div>`).join('');
+  const kapali = s.hak <= 0 ? 'disabled style="padding:10px 4px;font-size:12px;line-height:1.3;opacity:0.4;"' : 'style="padding:10px 4px;font-size:12px;line-height:1.3;"';
+  return `<div class="ayar-bolum" style="margin:12px 16px 4px;">
+    <div class="ayar-baslik">🗓 Seans &amp; Ödeme</div>
+    <div style="padding:12px 14px;">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
+        <div style="flex:1;font-size:13px;color:var(--renk-metin);">Seans günü: <b>${gunAd || 'Belirlenmedi'}</b></div>
+        <button onclick="seansGunuModalAc(${d.id})" style="background:var(--renk-ana-acik);border:1.5px solid var(--renk-sinir);border-radius:8px;padding:7px 12px;font-size:12px;font-weight:600;color:var(--renk-ana);cursor:pointer;">${gunAd ? 'Değiştir' : 'Seans Günü Belirle'}</button>
+      </div>
+      ${s.paket ? `
+        <div style="display:flex;align-items:center;gap:14px;background:var(--renk-ana-acik);border-radius:12px;padding:12px 14px;margin-bottom:10px;">
+          <div style="font-size:36px;font-weight:800;color:${hakRenk};line-height:1;min-width:34px;text-align:center;">${s.hak}</div>
+          <div style="flex:1;font-size:12px;color:var(--renk-metin);line-height:1.65;">
+            <div style="font-weight:700;font-size:13px;">Kalan seans hakkı</div>
+            ${s.sonraki ? `<div>Sonraki seans: <b>${sTarihUzun(s.sonraki)}</b></div>` : ''}
+            <div>Tahmini ödeme tarihi: <b>${sTarihTR(s.odeme)}</b></div>
+          </div>
+        </div>
+        ${odemeBekliyor ? '<div style="background:#fdecea;color:#c0392b;border-radius:10px;padding:8px 12px;font-size:12px;font-weight:600;margin-bottom:10px;text-align:center;">💳 Ödeme bekleniyor</div>' : ''}
+      ` : `<div style="font-size:12px;color:var(--renk-metin2);margin-bottom:10px;line-height:1.5;">Henüz seans paketi tanımlanmadı. "Ödeme Alındı" butonuna basınca 4 seans hakkı tanımlanır.</div>`}
+      <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
+        <button class="btn-ana" style="padding:10px 4px;font-size:12px;line-height:1.3;" onclick="seansIslem(${d.id},'odeme')">💳<br>Ödeme Alındı</button>
+        <button class="btn-ikincil" ${kapali} onclick="seansIslem(${d.id},'yapildi')">✅<br>Seans Gerçekleşti</button>
+        <button class="btn-ikincil" ${kapali} onclick="seansIslem(${d.id},'ertele')">⏭<br>Seans Ertelendi</button>
+      </div>
+      ${s.paket && s.hak > 0 && s.sonraki ? `<div style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--renk-metin2);"><span style="flex:1;">Sonraki seans tarihini elle değiştir</span><input type="date" value="${s.sonraki}" onchange="seansIslem(${d.id},'tarih',this.value)" style="padding:5px 8px;border:1.5px solid var(--renk-sinir);border-radius:8px;font-size:12px;background:var(--renk-kart,white);color:var(--renk-metin);"/></div>` : ''}
+      ${s.onceki ? `<button onclick="seansIslem(${d.id},'geri')" style="width:100%;margin-top:10px;background:none;border:1.5px dashed var(--renk-sinir);border-radius:10px;padding:9px;font-size:12px;color:var(--renk-metin2);cursor:pointer;">↩ Son işlemi geri al</button>` : ''}
+      ${log ? `<details style="margin-top:10px;"><summary style="font-size:12px;font-weight:600;color:var(--renk-metin2);cursor:pointer;">Son işlemler</summary><div style="margin-top:6px;">${log}</div></details>` : ''}
+    </div>
+  </div>`;
+}
+
+function seansListeEtiketi(d) {
+  const s = sNormal((d.sinirlar || {})._seans);
+  if (s.gun === null && !s.paket) return '';
+  let metin = '🗓 ' + (s.gun !== null ? SEANS_GUNLER_TR[s.gun] : 'Gün yok');
+  let renk = 'var(--renk-metin2)';
+  if (s.paket && s.hak > 0) metin += ' · ' + s.hak + ' hak · ödeme ' + sTarihTR(s.odeme);
+  if (s.paket && s.hak === 0) { metin += ' · 💳 ödeme bekliyor'; renk = '#c0392b'; }
+  if (s.paket && s.hak === 1) renk = '#e65100';
+  return `<div class="danisan-meta" style="color:${renk};font-weight:600;">${metin}</div>`;
+}
+
+function seansGunuModalAc(id) {
+  const d = danisanlar.find(c => c.id === id); if (!d) return;
+  const s = sNormal((d.sinirlar || {})._seans);
+  const dugmeler = SEANS_GUNLER_TR.map((g, i) => {
+    const secili = s.gun === i;
+    return `<button onclick="seansGunuSec(${id},${i})" style="width:100%;padding:14px 16px;background:${secili ? 'var(--renk-ana)' : 'var(--renk-kart,white)'};color:${secili ? 'white' : 'var(--renk-metin)'};border:1.5px solid ${secili ? 'var(--renk-ana)' : 'var(--renk-sinir)'};border-radius:10px;font-size:14px;cursor:pointer;text-align:left;display:flex;align-items:center;gap:8px;margin-bottom:6px;"><span>${secili ? '✓' : '·'}</span><span style="flex:1;">${g}</span></button>`;
+  }).join('');
+  const ov = document.createElement('div');
+  ov.id = 'seans-gun-overlay';
+  ov.style.cssText = 'position:absolute;inset:0;background:rgba(0,0,0,0.5);z-index:400;display:flex;align-items:flex-end;';
+  ov.innerHTML = `<div style="background:var(--renk-bg,white);border-radius:24px 24px 0 0;padding:20px;width:100%;max-height:90%;overflow-y:auto;animation:yukariCik 0.25s ease;">
+    <div style="width:40px;height:4px;background:var(--renk-sinir);border-radius:2px;margin:0 auto 16px;"></div>
+    <div style="font-size:16px;font-weight:700;color:var(--renk-metin);margin-bottom:6px;">🗓 ${d.ad} · Seans Günü</div>
+    <div style="font-size:12px;color:var(--renk-metin2);margin-bottom:14px;">Danışan her hafta bu günde seansa gelir. Danışanın ekranında da görünür.</div>
+    ${dugmeler}
+    <button onclick="document.getElementById('seans-gun-overlay').remove()" style="width:100%;margin-top:4px;background:none;border:none;color:var(--renk-metin2);font-size:14px;padding:12px;cursor:pointer;">İptal</button>
+  </div>`;
+  ov.addEventListener('click', ev => { if (ev.target === ov) ov.remove(); });
+  e('app').appendChild(ov);
+}
+function seansGunuSec(id, gun) { const ov = e('seans-gun-overlay'); if (ov) ov.remove(); seansIslem(id, 'gun', gun); }
+
+async function seansIslem(id, tip, arg) {
+  const d = danisanlar.find(c => c.id === id); if (!d) return;
+  const onay = {
+    odeme: 'Ödeme alındı olarak işaretlenecek ve 4 seans hakkı tanımlanacak. Onaylıyor musunuz?',
+    yapildi: 'Seans gerçekleşti olarak işaretlenecek ve 1 seans hakkı düşecek. Onaylıyor musunuz?',
+    ertele: 'Seans 1 hafta ertelenecek, tahmini ödeme tarihi de 1 hafta kayacak. Onaylıyor musunuz?',
+    geri: 'Son işlem geri alınacak. Onaylıyor musunuz?'
+  };
+  if (onay[tip] && !confirm(onay[tip])) return;
+  const bugun = sTarihStr(new Date());
+  try {
+    const sinirlar = await sinirlarTazeBirlestir(id, d.sinirlar, {}); // başka cihazdan gelen güncel veriyi ez(me)mek için önce taze oku
+    const s0 = sinirlar._seans || seansBos();
+    let sonuc;
+    if (tip === 'gun') sonuc = seansGunSec(s0, arg, bugun);
+    else if (tip === 'odeme') sonuc = seansOdemeAl(s0, bugun);
+    else if (tip === 'yapildi') sonuc = seansYapildi(s0, bugun);
+    else if (tip === 'ertele') sonuc = seansErtelendi(s0, bugun);
+    else if (tip === 'tarih') sonuc = seansTarihDegistir(s0, arg, bugun);
+    else if (tip === 'geri') sonuc = seansGeriAl(s0);
+    if (!sonuc) return;
+    if (sonuc.hata) { bildirimGoster(sonuc.hata, 'uyari', 3500); return; }
+    sinirlar._seans = sonuc.s;
+    const res = await sbPatch('danisanlar', `id=eq.${id}`, { sinirlar });
+    if (!Array.isArray(res) || !res.length) { bildirimGoster('Kaydedilemedi. İnternet bağlantınızı kontrol edip tekrar deneyin.', 'uyari', 4000); return; }
+    d.sinirlar = sinirlar;
+    detayIcerigiOlustur(d);
+    const s = sonuc.s;
+    const mesaj = {
+      gun: '✓ Seans günü ' + (s.gun !== null ? SEANS_GUNLER_TR[s.gun] : '') + ' olarak ayarlandı',
+      odeme: '✓ Ödeme alındı · ' + s.hak + ' seans hakkı var',
+      yapildi: '✓ Seans kaydedildi · ' + s.hak + ' hak kaldı',
+      ertele: '⏭ Seans 1 hafta ertelendi · Tahmini ödeme: ' + sTarihTR(s.odeme),
+      tarih: '✓ Sonraki seans tarihi güncellendi',
+      geri: '↩ Son işlem geri alındı'
+    }[tip];
+    bildirimGoster(mesaj, 'basarili', 3000);
+  } catch (err) {
+    bildirimGoster('Bağlantı hatası. İşlem kaydedilmedi, tekrar deneyin.', 'uyari', 4000);
+  }
+}
+
+// ---------- Danışan: Listem ekranındaki kart ----------
+function seansKartiDanisan(d) {
+  const s = sNormal((d.sinirlar || {})._seans);
+  if (s.gun === null && !s.paket) return '';
+  const uyari = seansUyariMetni(s);
+  const hakRenk = s.hak === 0 ? '#c0392b' : s.hak === 1 ? '#e65100' : 'var(--renk-ana)';
+  let govde = '';
+  if (s.paket && s.hak > 0) {
+    govde = `<div style="display:flex;align-items:center;gap:14px;margin-top:10px;">
+        <div style="font-size:38px;font-weight:800;color:${hakRenk};line-height:1;min-width:38px;text-align:center;">${s.hak}</div>
+        <div style="flex:1;font-size:13px;color:var(--renk-metin);line-height:1.6;">
+          <div><b>${s.hak} seans hakkınız kaldı.</b></div>
+          ${s.sonraki ? `<div>Sonraki seans: <b>${sTarihUzun(s.sonraki)}</b></div>` : ''}
+          <div>Bir sonraki tahmini ödeme tarihiniz: <b>${sTarihTR(s.odeme)}</b></div>
+        </div></div>`;
+  } else if (s.paket) {
+    govde = `<div style="margin-top:10px;font-size:13px;color:var(--renk-metin);line-height:1.6;"><b>Seans hakkınız kalmadı.</b><br>Yeni dönem için ödemeniz bekleniyor.</div>`;
+  } else {
+    govde = `<div style="margin-top:8px;font-size:12px;color:var(--renk-metin2);">Seans paketiniz henüz tanımlanmadı.</div>`;
+  }
+  return `<div style="background:var(--renk-kart,white);border:1.5px solid var(--renk-sinir);border-radius:14px;padding:14px 16px;margin-bottom:14px;">
+    <div style="display:flex;align-items:center;gap:8px;">
+      <div style="flex:1;font-size:14px;font-weight:700;color:var(--renk-metin);">🗓 Seans Bilgilerim</div>
+      ${s.gun !== null ? `<div style="background:var(--renk-ana-acik);color:var(--renk-ana);border-radius:20px;padding:4px 12px;font-size:12px;font-weight:700;">${d.ad.split(' ')[0]} · Seans günü: ${SEANS_GUNLER_TR[s.gun]}</div>` : ''}
+    </div>
+    ${govde}
+    ${uyari ? `<div style="margin-top:10px;background:#fef3c7;color:#92400e;border-radius:10px;padding:10px 12px;font-size:12px;font-weight:600;line-height:1.5;">${uyari}</div>` : ''}
+  </div>`;
+}
+
+// Listem ekranının başına seans kartını ekler (mevcut liste kodu aynen çalışır)
+function listemiOlustur() {
+  listemiOlusturAsil();
+  const d = danisanlar.find(c => c.id === mevcutDanisanId);
+  const el = e('listem-icerik');
+  if (!d || !el) return;
+  const kart = seansKartiDanisan(d);
+  if (kart) el.insertAdjacentHTML('afterbegin', kart);
+}
+
+// Uygulama arka plandan öne gelince danışanın seans bilgisi güncellensin
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !mevcutDanisanId) return;
+  try {
+    const oturum = JSON.parse(localStorage.getItem('dt_oturum') || 'null');
+    if (!oturum || oturum.rol !== 'danisan') return;
+    const r = await sbGet('danisanlar', `id=eq.${mevcutDanisanId}&select=sinirlar,liste,liste_pdf`);
+    const d = danisanlar.find(c => c.id === mevcutDanisanId);
+    if (Array.isArray(r) && r[0] && d) {
+      d.sinirlar = r[0].sinirlar || d.sinirlar; d.liste = r[0].liste; d.liste_pdf = r[0].liste_pdf;
+      const ek = e('ekran-listem'); if (ek && ek.classList.contains('aktif')) listemiOlustur();
+    }
+  } catch (err) {}
+});
+
+// ---------- Bildirimler (Web Push) ----------
+function bildirimDestekli() { return ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window); }
+function b64UrlToUint8(b64) {
+  const pad = '='.repeat((4 - b64.length % 4) % 4);
+  const raw = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+}
+async function bildirimAboneliginiKaydet(sub) {
+  const j = sub.toJSON();
+  await fetch(`${SB_URL}/rest/v1/push_abonelik?on_conflict=endpoint`, {
+    method: 'POST',
+    headers: { ...HDR, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify({ danisan_id: mevcutDanisanId, endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth })
+  });
+}
+async function bildirimAbonelikYenile() { // izin zaten verilmişse sessizce aboneliği güncel tut
+  try {
+    if (!bildirimDestekli() || Notification.permission !== 'granted' || !mevcutDanisanId) return;
+    const reg = await navigator.serviceWorker.register('sw.js');
+    await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64UrlToUint8(VAPID_PUBLIC_KEY) });
+    await bildirimAboneliginiKaydet(sub);
+  } catch (err) {}
+}
+async function bildirimAc() {
+  const msg = e('bildirim-mesaj');
+  const yaz = (t, renk) => { if (msg) { msg.textContent = t; msg.style.color = renk || 'var(--renk-metin2)'; } };
+  try {
+    if (!bildirimDestekli()) { yaz('Bu cihaz/tarayıcı bildirimleri desteklemiyor.', '#c0392b'); return; }
+    const izin = await Notification.requestPermission();
+    if (izin !== 'granted') { yaz('İzin verilmedi. Telefon ayarlarından bildirim iznini açabilirsiniz.', '#c0392b'); profilBildirimBolumuOlustur(); return; }
+    const reg = await navigator.serviceWorker.register('sw.js');
+    await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64UrlToUint8(VAPID_PUBLIC_KEY) });
+    await bildirimAboneliginiKaydet(sub);
+    profilBildirimBolumuOlustur();
+    bildirimGoster('✓ Bildirimler açıldı', 'basarili', 2500);
+  } catch (err) {
+    yaz('Bildirim açılamadı: ' + (err && err.message ? err.message : 'bilinmeyen hata'), '#c0392b');
+  }
+}
+async function bildirimTest() {
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    await reg.showNotification('DiyetTakip', { body: 'Bildirimler bu cihazda çalışıyor ✓', icon: 'apple-touch-icon.png', tag: 'test' });
+  } catch (err) { bildirimGoster('Test bildirimi gösterilemedi', 'uyari', 3000); }
+}
+function profilBildirimBolumuOlustur() {
+  const el = e('profil-bildirim-bolum'); if (!el) return;
+  const destek = bildirimDestekli();
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const kurulu = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  let icerik;
+  if (!destek) {
+    icerik = ios && !kurulu
+      ? 'iPhone/iPad\'de bildirim alabilmek için önce uygulamayı Ana Ekrana ekleyin: Safari\'de Paylaş simgesi → "Ana Ekrana Ekle". Sonra ana ekrandaki simgeden açıp bu sayfaya tekrar gelin.'
+      : 'Bu tarayıcı bildirimleri desteklemiyor. Chrome veya Safari ile Ana Ekrana eklediğiniz uygulamadan deneyin.';
+    icerik = `<div style="font-size:12px;color:var(--renk-metin2);line-height:1.6;">${icerik}</div>`;
+  } else if (Notification.permission === 'granted') {
+    icerik = `<div style="font-size:13px;color:var(--renk-ana);font-weight:600;margin-bottom:10px;">✓ Bildirimler açık</div>
+      <button onclick="bildirimTest()" style="width:100%;background:none;border:1.5px solid var(--renk-sinir);border-radius:var(--radius);padding:11px;font-size:13px;color:var(--renk-metin2);cursor:pointer;">Test bildirimi gönder</button>`;
+  } else if (Notification.permission === 'denied') {
+    icerik = `<div style="font-size:12px;color:#c0392b;line-height:1.6;">Bildirimler engellenmiş. Telefon ayarlarından bu uygulama için bildirim iznini açın, sonra buraya dönün.</div>`;
+  } else {
+    icerik = `<div style="font-size:12px;color:var(--renk-metin2);line-height:1.6;margin-bottom:10px;">Seans hakkınız ve ödeme tarihiniz için hatırlatmalar öğlen 13:00'te telefonunuza gelir.</div>
+      <button class="btn-ana" onclick="bildirimAc()">🔔 Bildirimleri Aç</button>`;
+  }
+  el.innerHTML = `<div class="ayar-bolum"><div class="ayar-baslik">🔔 Bildirimler</div><div style="padding:14px;">${icerik}<div id="bildirim-mesaj" style="margin-top:8px;font-size:12px;text-align:center;"></div></div></div>`;
+}
+// ===== SEANS & ÖDEME ARAYÜZÜ SONU =====
+
+// <SEANS-BITIS>
+
 async function baslat() {
   try {
     const a = await sbGet('ayarlar','id=eq.1');
@@ -1933,6 +2318,7 @@ function danisanGirisYap(d) {
   ayarlariUygula();
   danisanRenkleriYukle();
   altNavSec(0);
+  setTimeout(bildirimAbonelikYenile, 1500);
 }
 
 function altNavSec(idx) {
@@ -1943,7 +2329,7 @@ function altNavSec(idx) {
   document.querySelectorAll('.ekran').forEach(el=>el.classList.remove('aktif'));
   if(idx===0){ listemiOlustur(); e('ekran-listem').classList.add('aktif'); }
   else if(idx===1){ degisimEkraniOlustur(); e('ekran-degisim').classList.add('aktif'); }
-  else if(idx===2){ profilDoldur(); e('ekran-profil').classList.add('aktif'); }
+  else if(idx===2){ profilDoldur(); profilBildirimBolumuOlustur(); e('ekran-profil').classList.add('aktif'); }
   else if(idx===3){ e('ekran-danisan').classList.add('aktif'); danisanTablosunuOlustur(); takipGridiOlustur(); hedefGridiOlustur(); }
   else if(idx===4){ e('ekran-haftalik').classList.add('aktif'); danisanTablosunuOlustur(); }
 }
@@ -2003,7 +2389,7 @@ function danisanListesiOlustur() {
     const ini=d.ad.split(' ').map(w=>w[0]).join('').slice(0,2).toUpperCase();
     el.innerHTML+=`<div class="danisan-kart" onclick="danisanDetayAc(${d.id})">
       <div class="avatar">${ini}</div>
-      <div class="danisan-bilgi"><div class="danisan-ad">${d.ad}</div><div class="danisan-meta">${d.not_||'Not yok'} · @${d.kullanici}</div></div>
+      <div class="danisan-bilgi"><div class="danisan-ad">${d.ad}</div><div class="danisan-meta">${d.not_||'Not yok'} · @${d.kullanici}</div>${seansListeEtiketi(d)}</div>
       <span class="rozet">${t} giriş</span>
     </div>`;
   });
@@ -2088,6 +2474,7 @@ function detayIcerigiOlustur(d) {
       </div>
     </div>
 
+    ${seansKartiAdmin(d)}
     <div style="padding:16px;display:flex;gap:8px;flex-wrap:wrap;">
       <button class="btn-ikincil" style="flex:1;min-width:80px;" onclick="danisanDuzenleAc(${d.id})">✏️ Düzenle</button>
       <button class="btn-ana" style="flex:1;min-width:80px;font-size:13px;" onclick="sinirModalAc(${d.id})">🎯 Sınır Belirle</button>
@@ -2150,7 +2537,8 @@ function sifirlamaGunuModalAc(id) {
 async function sifirlamaGunuKaydet(id, gunIdx) {
   const d = danisanlar.find(c=>c.id===id);
   d.sifirlamaGunu = gunIdx;
-  await sbPatch('danisanlar', `id=eq.${id}`, { sinirlar: Object.assign({}, d.sinirlar||{}, { _sifirlamaGunu: gunIdx }) });
+  d.sinirlar = await sinirlarTazeBirlestir(id, d.sinirlar, { _sifirlamaGunu: gunIdx });
+  await sbPatch('danisanlar', `id=eq.${id}`, { sinirlar: d.sinirlar });
   // sifirlamaGunu'yu sinirlar içinde saklıyoruz (ekstra kolon açmadan)
   if(!d.sinirlar) d.sinirlar = {};
   d.sinirlar._sifirlamaGunu = gunIdx;
@@ -2204,7 +2592,7 @@ function otomatikSifirlamaKontrol() {
     if(!d.gecmis) d.gecmis = [];
     d.gecmis.unshift(gecmisKayit);
     d.tablo = bosTabloOlustur();
-    d.sinirlar._sonSifirlama = simdi.toISOString();
+    d.sinirlar = await sinirlarTazeBirlestir(d.id, d.sinirlar, { _sonSifirlama: simdi.toISOString() });
 
     await sbPatch('danisanlar', `id=eq.${d.id}`, {
       tablo: d.tablo,
@@ -2558,6 +2946,7 @@ async function sinirKaydet() {
     const val = parseInt(e('sinir-' + b.ad.replace(/\s/g,'_')).value) || 0;
     sinirlar[b.ad] = val;
   });
+  Object.keys(d.sinirlar || {}).forEach(k => { if (k.charAt(0) === '_') sinirlar[k] = d.sinirlar[k]; });
   d.sinirlar = sinirlar;
   await sbPatch('danisanlar', `id=eq.${id}`, { sinirlar });
   modalKapat('modal-sinir');
