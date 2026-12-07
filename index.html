@@ -1811,13 +1811,14 @@ function sIlkSeansTarihi(gun, bugun) {
 }
 
 function seansBos() {
-  return { gun: null, hak: 0, paket: false, sonraki: null, odeme: null, log: [], bil: { son1: false, tamam: false, gun: null }, onceki: null };
+  return { gun: null, hak: 0, paket: false, sonraki: null, odeme: null, log: [], ekstra: 0, bil: { son1: false, tamam: false, gun: null }, onceki: null };
 }
 function sKopya(s) { return JSON.parse(JSON.stringify(s)); }
 function sNormal(s) {
   const b = seansBos(); const k = Object.assign(b, s || {});
   k.bil = Object.assign({ son1: false, tamam: false, gun: null }, k.bil || {});
   k.log = Array.isArray(k.log) ? k.log : [];
+  k.ekstra = Math.max(0, parseInt(k.ekstra, 10) || 0);
   return k;
 }
 function sYenile(s) { // kalan hak >= 1 ise tahmini ödeme = 4. seansın (son hak) tarihi
@@ -1846,21 +1847,32 @@ function seansGunSec(s0, gun, bugun) {
 function seansOdemeAl(s0, bugun) {
   const s = sNormal(sKopya(s0)); const eski = sKopya(s);
   const hakVardi = s.hak > 0;
-  s.hak += SEANS_PAKET_HAK; s.paket = true;
-  if (!hakVardi || !s.sonraki) s.sonraki = sIlkSeansTarihi(s.gun, bugun);
+  const kapsanan = Math.min(s.ekstra, SEANS_PAKET_HAK); // ödemesiz yapılan ekstra seanslar yeni paketten düşer
+  s.ekstra -= kapsanan;
+  s.hak += SEANS_PAKET_HAK - kapsanan; s.paket = true;
+  if (s.hak === 0) { s.sonraki = null; s.odeme = bugun; }
+  else {
+    if (!hakVardi || !s.sonraki) s.sonraki = sIlkSeansTarihi(s.gun, bugun);
+    sYenile(s);
+  }
   s.bil.son1 = false; s.bil.tamam = false;
-  sYenile(s);
-  return { s: sKaydet(eski, s, 'odeme', bugun) };
+  return { s: sKaydet(eski, s, 'odeme', bugun, kapsanan ? kapsanan + ' ekstra seans düşüldü' : '') };
 }
 function seansYapildi(s0, bugun) {
   const s = sNormal(sKopya(s0)); const eski = sKopya(s);
-  if (s.hak <= 0) return { hata: 'Seans hakkı yok. Önce "Ödeme Alındı" butonuna basın.' };
+  if (s.hak <= 0) return { hata: 'Seans hakkı yok. Ödeme alındıysa "Ödeme Alındı", danışan ödemeden geliyorsa "Ekstra Seans" butonuna basın.' };
   const planli = s.sonraki || bugun;
   s.hak -= 1;
   s.bil.son1 = false; s.bil.tamam = false;
   if (s.hak === 0) { s.odeme = planli; s.sonraki = null; }
   else { s.sonraki = sTarihEkle(planli, 7); sYenile(s); }
   return { s: sKaydet(eski, s, 'yapildi', bugun) };
+}
+function seansEkstra(s0, bugun) {
+  const s = sNormal(sKopya(s0)); const eski = sKopya(s);
+  if (!s.paket || s.hak > 0) return { hata: 'Ekstra seans yalnızca paket bittikten (hak 0) sonra eklenebilir.' };
+  s.ekstra += 1;
+  return { s: sKaydet(eski, s, 'ekstra', bugun, s.ekstra + '. ekstra seans') };
 }
 function seansErtelendi(s0, bugun) {
   const s = sNormal(sKopya(s0)); const eski = sKopya(s);
@@ -1889,8 +1901,14 @@ const SEANS_MSG_TAMAM = '4 seanslık görüşmenizi tamamladınız. Bir sonraki 
 function seansMsgSon1(odeme) { return 'Paketinizde son 1 seans hakkınız kaldı. Bir sonraki dönem ödemenizi ' + sTarihTR(odeme) + ' tarihine kadar tamamlayabilirsiniz.'; }
 
 // Danışan ekranında sürekli görünen uyarı (bayrak gerektirmez)
+function seansEkstraMetni(s0) { // ödemesiz devam eden danışana gösterilen kırmızı uyarı
+  const s = sNormal(s0);
+  if (s.paket && s.hak === 0 && s.ekstra > 0) return 'Ödeme yapmadınız. Ekstra ' + s.ekstra + ' seanstasınız. Lütfen ödemenizi gerçekleştiriniz.';
+  return null;
+}
 function seansUyariMetni(s0) {
   const s = sNormal(s0);
+  if (seansEkstraMetni(s)) return seansEkstraMetni(s);
   if (s.hak === 1 && s.odeme) return seansMsgSon1(s.odeme);
   if (s.paket && s.hak === 0) return SEANS_MSG_TAMAM;
   return null;
@@ -1930,7 +1948,7 @@ function seansKartiAdmin(d) {
   const gunAd = s.gun !== null ? SEANS_GUNLER_TR[s.gun] : null;
   const hakRenk = !s.paket ? 'var(--renk-metin2)' : s.hak === 0 ? '#c0392b' : s.hak === 1 ? '#e65100' : 'var(--renk-ana)';
   const odemeBekliyor = s.paket && s.hak === 0;
-  const etiket = { odeme: '💳 Ödeme alındı (+4 hak)', yapildi: '✅ Seans gerçekleşti', ertelendi: '⏭ Seans ertelendi', gun: '🗓 Seans günü', tarih: '📆 Seans tarihi değişti' };
+  const etiket = { odeme: '💳 Ödeme alındı (+4 hak)', yapildi: '✅ Seans gerçekleşti', ertelendi: '⏭ Seans ertelendi', gun: '🗓 Seans günü', tarih: '📆 Seans tarihi değişti', ekstra: '➕ Ekstra seans' };
   const log = s.log.slice(0, 6).map(l => `<div style="display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid var(--renk-sinir);font-size:12px;color:var(--renk-metin);"><span>${etiket[l.tip] || l.tip}${l.not ? ' · ' + l.not : ''}</span><span style="color:var(--renk-metin2);white-space:nowrap;">${sTarihTR(l.t)}</span></div>`).join('');
   const kapali = s.hak <= 0 ? 'disabled style="padding:10px 4px;font-size:12px;line-height:1.3;opacity:0.4;"' : 'style="padding:10px 4px;font-size:12px;line-height:1.3;"';
   return `<div class="ayar-bolum" style="margin:12px 16px 4px;">
@@ -1949,13 +1967,14 @@ function seansKartiAdmin(d) {
             <div>Tahmini ödeme tarihi: <b>${sTarihTR(s.odeme)}</b></div>
           </div>
         </div>
-        ${odemeBekliyor ? '<div style="background:#fdecea;color:#c0392b;border-radius:10px;padding:8px 12px;font-size:12px;font-weight:600;margin-bottom:10px;text-align:center;">💳 Ödeme bekleniyor</div>' : ''}
+        ${odemeBekliyor ? '<div style="background:#fdecea;color:#c0392b;border-radius:10px;padding:8px 12px;font-size:12px;font-weight:600;margin-bottom:10px;text-align:center;">💳 Ödeme bekleniyor' + (s.ekstra > 0 ? ' · ➕ ' + s.ekstra + ' ekstra seans' : '') + '</div>' : ''}
       ` : `<div style="font-size:12px;color:var(--renk-metin2);margin-bottom:10px;line-height:1.5;">Henüz seans paketi tanımlanmadı. "Ödeme Alındı" butonuna basınca 4 seans hakkı tanımlanır.</div>`}
       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
         <button class="btn-ana" style="padding:10px 4px;font-size:12px;line-height:1.3;" onclick="seansIslem(${d.id},'odeme')">💳<br>Ödeme Alındı</button>
         <button class="btn-ikincil" ${kapali} onclick="seansIslem(${d.id},'yapildi')">✅<br>Seans Gerçekleşti</button>
         <button class="btn-ikincil" ${kapali} onclick="seansIslem(${d.id},'ertele')">⏭<br>Seans Ertelendi</button>
       </div>
+      <button ${odemeBekliyor ? '' : 'disabled'} onclick="seansIslem(${d.id},'ekstra')" style="width:100%;margin-top:6px;padding:11px 8px;font-size:13px;font-weight:700;border:none;border-radius:var(--radius,12px);background:#c0392b;color:white;cursor:pointer;${odemeBekliyor ? '' : 'opacity:0.35;'}">➕ Ekstra Seans${s.ekstra > 0 ? ' (' + s.ekstra + ')' : ''}</button>
       ${s.paket && s.hak > 0 && s.sonraki ? `<div style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--renk-metin2);"><span style="flex:1;">Sonraki seans tarihini elle değiştir</span><input type="date" value="${s.sonraki}" onchange="seansIslem(${d.id},'tarih',this.value)" style="padding:5px 8px;border:1.5px solid var(--renk-sinir);border-radius:8px;font-size:12px;background:var(--renk-kart,white);color:var(--renk-metin);"/></div>` : ''}
       ${s.onceki ? `<button onclick="seansIslem(${d.id},'geri')" style="width:100%;margin-top:10px;background:none;border:1.5px dashed var(--renk-sinir);border-radius:10px;padding:9px;font-size:12px;color:var(--renk-metin2);cursor:pointer;">↩ Son işlemi geri al</button>` : ''}
       ${log ? `<details style="margin-top:10px;"><summary style="font-size:12px;font-weight:600;color:var(--renk-metin2);cursor:pointer;">Son işlemler</summary><div style="margin-top:6px;">${log}</div></details>` : ''}
@@ -1969,7 +1988,7 @@ function seansListeEtiketi(d) {
   let metin = '🗓 ' + (s.gun !== null ? SEANS_GUNLER_TR[s.gun] : 'Gün yok');
   let renk = 'var(--renk-metin2)';
   if (s.paket && s.hak > 0) metin += ' · ' + s.hak + ' hak · ödeme ' + sTarihTR(s.odeme);
-  if (s.paket && s.hak === 0) { metin += ' · 💳 ödeme bekliyor'; renk = '#c0392b'; }
+  if (s.paket && s.hak === 0) { metin += ' · 💳 ödeme bekliyor' + (s.ekstra > 0 ? ' · ➕ ' + s.ekstra + ' ekstra' : ''); renk = '#c0392b'; }
   if (s.paket && s.hak === 1) renk = '#e65100';
   return `<div class="danisan-meta" style="color:${renk};font-weight:600;">${metin}</div>`;
 }
@@ -1999,7 +2018,9 @@ function seansGunuSec(id, gun) { const ov = e('seans-gun-overlay'); if (ov) ov.r
 async function seansIslem(id, tip, arg) {
   const d = danisanlar.find(c => c.id === id); if (!d) return;
   const onay = {
-    odeme: 'Ödeme alındı olarak işaretlenecek ve 4 seans hakkı tanımlanacak. Onaylıyor musunuz?',
+    odeme: (() => { const e0 = sNormal((d.sinirlar || {})._seans).ekstra; const k = Math.min(e0, SEANS_PAKET_HAK);
+      return k > 0 ? 'Ödeme alındı olarak işaretlenecek. ' + k + ' ekstra seans yeni paketten düşülecek, kalan hak ' + (SEANS_PAKET_HAK - k) + ' olacak. Onaylıyor musunuz?' : 'Ödeme alındı olarak işaretlenecek ve 4 seans hakkı tanımlanacak. Onaylıyor musunuz?'; })(),
+    ekstra: 'Ekstra seans olarak işaretlenecek. Danışan ekranında kırmızı ödeme uyarısı görünecek. Onaylıyor musunuz?',
     yapildi: 'Seans gerçekleşti olarak işaretlenecek ve 1 seans hakkı düşecek. Onaylıyor musunuz?',
     ertele: 'Seans 1 hafta ertelenecek, tahmini ödeme tarihi de 1 hafta kayacak. Onaylıyor musunuz?',
     geri: 'Son işlem geri alınacak. Onaylıyor musunuz?'
@@ -2014,6 +2035,7 @@ async function seansIslem(id, tip, arg) {
     else if (tip === 'odeme') sonuc = seansOdemeAl(s0, bugun);
     else if (tip === 'yapildi') sonuc = seansYapildi(s0, bugun);
     else if (tip === 'ertele') sonuc = seansErtelendi(s0, bugun);
+    else if (tip === 'ekstra') sonuc = seansEkstra(s0, bugun);
     else if (tip === 'tarih') sonuc = seansTarihDegistir(s0, arg, bugun);
     else if (tip === 'geri') sonuc = seansGeriAl(s0);
     if (!sonuc) return;
@@ -2028,6 +2050,7 @@ async function seansIslem(id, tip, arg) {
       gun: '✓ Seans günü ' + (s.gun !== null ? SEANS_GUNLER_TR[s.gun] : '') + ' olarak ayarlandı',
       odeme: '✓ Ödeme alındı · ' + s.hak + ' seans hakkı var',
       yapildi: '✓ Seans kaydedildi · ' + s.hak + ' hak kaldı',
+      ekstra: '➕ Ekstra seans eklendi · toplam ' + s.ekstra,
       ertele: '⏭ Seans 1 hafta ertelendi · Tahmini ödeme: ' + sTarihTR(s.odeme),
       tarih: '✓ Sonraki seans tarihi güncellendi',
       geri: '↩ Son işlem geri alındı'
@@ -2064,7 +2087,7 @@ function seansKartiDanisan(d) {
       ${s.gun !== null ? `<div style="background:var(--renk-ana-acik);color:var(--renk-ana);border-radius:20px;padding:4px 12px;font-size:12px;font-weight:700;">${d.ad.split(' ')[0]} · Seans günü: ${SEANS_GUNLER_TR[s.gun]}</div>` : ''}
     </div>
     ${govde}
-    ${uyari ? `<div style="margin-top:10px;background:#fef3c7;color:#92400e;border-radius:10px;padding:10px 12px;font-size:12px;font-weight:600;line-height:1.5;">${uyari}</div>` : ''}
+    ${seansEkstraMetni(s) ? `<div style="margin-top:10px;background:#fdecea;color:#c0392b;border:1.5px solid #c0392b;border-radius:10px;padding:12px 14px;font-size:14px;font-weight:800;line-height:1.5;">${seansEkstraMetni(s)}</div>` : uyari ? `<div style="margin-top:10px;background:#fef3c7;color:#92400e;border-radius:10px;padding:10px 12px;font-size:12px;font-weight:600;line-height:1.5;">${uyari}</div>` : ''}
   </div>`;
 }
 
