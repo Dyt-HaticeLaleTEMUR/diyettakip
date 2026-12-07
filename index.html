@@ -2255,6 +2255,30 @@ async function bildirimAyarKaydet() {
     yaz('✓ Kaydedildi. Bildirimler ' + ayarlar.bildirim.saat + ' saatinden sonra gönderilir.', '#1e8449');
   } catch (err) { ayarlar.bildirim = eski; yaz('Kaydedilemedi, tekrar deneyin.', '#c0392b'); }
 }
+
+// ===== DEĞİŞİM → KALORİ / MAKRO HESABI (geçmiş kartlarında) =====
+// Değişim başına [CHO, PRO, YAĞ] gram. Su ve tanımsız gruplar hesaba katılmaz.
+const DEGISIM_MAKRO = { 'ekmek': [15, 2, 0], 'süt': [9, 6, 6], 'et': [0, 6, 5], 'sebze': [6, 2, 0], 'meyve': [15, 0, 0], 'yağ': [0, 0, 5], 'yağlı tohum': [0, 2, 5] };
+function degisimMakro(sinirlar) {
+  let cho = 0, pro = 0, yag = 0;
+  Object.keys(sinirlar || {}).forEach(k => {
+    if (k.charAt(0) === '_') return;
+    const f = DEGISIM_MAKRO[String(k).toLocaleLowerCase('tr').trim()]; const n = Number(sinirlar[k]) || 0;
+    if (f && n > 0) { cho += f[0] * n; pro += f[1] * n; yag += f[2] * n; }
+  });
+  const kcal = cho * 4 + pro * 4 + yag * 9;
+  if (!kcal) return null;
+  return { cho, pro, yag, kcal, choYuzde: cho * 4 * 100 / kcal, proYuzde: pro * 4 * 100 / kcal, yagYuzde: yag * 9 * 100 / kcal };
+}
+function makroSeridi(sinirlar) {
+  const m = degisimMakro(sinirlar); if (!m) return '';
+  const y = v => v.toLocaleString('tr-TR', { maximumFractionDigits: 1 });
+  const chip = (t) => `<span style="background:var(--renk-ana-acik);color:var(--renk-ana);border-radius:12px;padding:3px 10px;white-space:nowrap;">${t}</span>`;
+  return `<div style="display:flex;flex-wrap:wrap;gap:6px;padding:8px 14px;border-bottom:1px solid var(--renk-sinir);font-size:12px;font-weight:700;align-items:center;">
+    <span style="background:var(--renk-ana);color:white;border-radius:12px;padding:3px 10px;white-space:nowrap;">🔥 ${Math.round(m.kcal)} kcal</span>
+    ${chip('CHO %' + y(m.choYuzde) + ' · ' + y(m.cho) + ' g')}${chip('PRO %' + y(m.proYuzde) + ' · ' + y(m.pro) + ' g')}${chip('YAĞ %' + y(m.yagYuzde) + ' · ' + y(m.yag) + ' g')}
+    <span style="font-size:10px;font-weight:500;color:var(--renk-metin2);">günlük değişimlere göre</span></div>`;
+}
 // ===== SEANS & ÖDEME ARAYÜZÜ SONU =====
 
 // <SEANS-BITIS>
@@ -2898,6 +2922,7 @@ function gecmisIcerigiOlustur(d) {
         </div>
         ${g.kilo ? `<div style="background:var(--renk-ana);color:white;border-radius:20px;padding:4px 12px;font-size:13px;font-weight:700;">⚖️ ${g.kilo} kg</div>` : ''}
       </div>
+      ${makroSeridi(g.sinirlar)}
       ${g.liste_pdf ? `<div style="padding:10px 14px;border-bottom:1px solid var(--renk-sinir);display:flex;align-items:center;gap:8px;">
         <span style="font-size:16px;">📄</span>
         <span style="font-size:13px;flex:1;color:var(--renk-metin);">PDF Liste</span>
