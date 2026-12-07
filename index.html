@@ -1821,8 +1821,8 @@ function sNormal(s) {
   k.ekstra = Math.max(0, parseInt(k.ekstra, 10) || 0);
   return k;
 }
-function sYenile(s) { // kalan hak >= 1 ise tahmini ödeme = 4. seansın (son hak) tarihi
-  if (s.hak >= 1 && s.sonraki) s.odeme = sTarihEkle(s.sonraki, 7 * (s.hak - 1));
+function sYenile(s) { // kalan hak >= 1 ise tahmini ödeme = son (4.) seansın tarihi + 1 hafta
+  if (s.hak >= 1 && s.sonraki) s.odeme = sTarihEkle(s.sonraki, 7 * (s.hak - 1) + 7);
   return s;
 }
 function sKaydet(eski, yeni, tip, bugun, not) { // geri alma için önceki hali sakla + günlük
@@ -1864,7 +1864,7 @@ function seansYapildi(s0, bugun) {
   const planli = s.sonraki || bugun;
   s.hak -= 1;
   s.bil.son1 = false; s.bil.tamam = false;
-  if (s.hak === 0) { s.odeme = planli; s.sonraki = null; }
+  if (s.hak === 0) { s.odeme = sTarihEkle(planli, 7); s.sonraki = null; } // son seanstan 1 hafta sonrası
   else { s.sonraki = sTarihEkle(planli, 7); sYenile(s); }
   return { s: sKaydet(eski, s, 'yapildi', bugun) };
 }
