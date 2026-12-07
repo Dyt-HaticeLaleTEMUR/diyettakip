@@ -1885,7 +1885,7 @@ function seansGeriAl(s0) {
   return { s: geri };
 }
 
-const SEANS_MSG_TAMAM = '4 haftalık seans paketiniz tamamlandı. Yeni dönem planlamanız için ödemenizi gerçekleştirebilirsiniz.';
+const SEANS_MSG_TAMAM = '4 seanslık görüşmenizi tamamladınız. Bir sonraki görüşmeye kadar olan sürede ödemenizi yapabilirsiniz.';
 function seansMsgSon1(odeme) { return 'Paketinizde son 1 seans hakkınız kaldı. Bir sonraki dönem ödemenizi ' + sTarihTR(odeme) + ' tarihine kadar tamamlayabilirsiniz.'; }
 
 // Danışan ekranında sürekli görünen uyarı (bayrak gerektirmez)
@@ -1899,10 +1899,7 @@ function seansUyariMetni(s0) {
 function seansBildirimMesaji(s0, bugun) {
   const s = sNormal(s0);
   if (!s.paket || s.bil.gun === bugun) return null;           // bugün zaten gitti
-  if (s.hak === 1 && s.odeme) {
-    const kalan = sGunFarki(bugun, s.odeme);
-    if (!s.bil.son1 || kalan === 3 || kalan === 2 || kalan === 1) return seansMsgSon1(s.odeme);
-  }
+  // "son 1 seans hakkı" bildirimi kaldırıldı; yalnızca 4. seans tamamlanınca bildirim gider
   if (s.hak === 0) {
     const gecti = s.odeme ? sGunFarki(bugun, s.odeme) < 0 : true;
     if (!s.bil.tamam || gecti) return SEANS_MSG_TAMAM;          // ilk gün 1 kez, sonra ödeme tarihi geçince her gün
