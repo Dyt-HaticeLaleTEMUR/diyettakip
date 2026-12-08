@@ -582,6 +582,7 @@ body { font-family: var(--font); color: var(--renk-metin); background: var(--ren
         </div>
       </div>
       <div id="bildirim-ayar-bolum"></div>
+      <div id="guvenlik-bolum"></div>
       <div class="ayar-bolum">
         <div class="ayar-baslik">🎨 Uygulama Görünümü</div>
 
@@ -1308,7 +1309,7 @@ async function pdfSil(id) {
   // Storage'dan sil
   if (d.liste_pdf) {
     const dosyaAdi = d.liste_pdf.split('/').pop();
-    await fetch(`${SB_URL}/storage/v1/object/Listeler/${dosyaAdi}`, { method:'DELETE', headers:{ apikey:SB_KEY, Authorization:`Bearer ${SB_KEY}` }});
+    await fetch(`${SB_URL}/storage/v1/object/Listeler/${dosyaAdi}`, { method:'DELETE', headers:{ apikey:SB_KEY, Authorization:HDR.Authorization }});
   }
   d.liste_pdf = null;
   await sbPatch('danisanlar', `id=eq.${id}`, { liste_pdf: null });
@@ -1370,13 +1371,13 @@ async function listeKaydet() {
       if (d.liste_pdf) {
         const eskiDosya = d.liste_pdf.split('/').slice(-1)[0];
         await fetch(`${SB_URL}/storage/v1/object/Listeler/${eskiDosya}`, {
-          method:'DELETE', headers:{ apikey:SB_KEY, Authorization:`Bearer ${SB_KEY}` }
+          method:'DELETE', headers:{ apikey:SB_KEY, Authorization:HDR.Authorization }
         }).catch(()=>{});
       }
 
       const uploadRes = await fetch(`${SB_URL}/storage/v1/object/Listeler/${dosyaAdi}`, {
         method: 'POST',
-        headers: { apikey: SB_KEY, Authorization: `Bearer ${SB_KEY}`, 'Content-Type': contentType, 'x-upsert': 'true' },
+        headers: { apikey: SB_KEY, Authorization: HDR.Authorization, 'Content-Type': contentType, 'x-upsert': 'true' },
         body: seciliPdfDosya
       });
 
@@ -2504,7 +2505,7 @@ function ekranGoster(id) {
   document.querySelectorAll('.ekran').forEach(el=>el.classList.remove('aktif'));
   const h=e('ekran-'+id); if(h)h.classList.add('aktif');
   if(id==='admin')danisanListesiOlustur();
-  if(id==='ayarlar'){ayarlariUygula();besinDuzenleOlustur();bildirimAyarOlustur();}
+  if(id==='ayarlar'){ayarlariUygula();besinDuzenleOlustur();bildirimAyarOlustur();guvenlikPaneliOlustur();}
 }
 function danisanGirisYap(d) {
   mevcutDanisanId = d.id;
@@ -2764,6 +2765,7 @@ function otomatikSifirlamaKontrol() {
   const dakika = simdi.getMinutes();
   // Gece 00:00 - 00:05 arası kontrol et
   if(saat !== 0 || dakika > 5) return;
+  if(YETKI && YETKI.rol !== 'admin') return;
 
   danisanlar.forEach(async d => {
     const sinirlar = d.sinirlar || {};
@@ -3526,6 +3528,225 @@ async function sifreSifirla() {
 
 document.querySelectorAll('.modal-arka').forEach(m=>m.addEventListener('click',ev=>{if(ev.target===m)m.classList.remove('acik');}));
 document.addEventListener('keydown',ev=>{if(ev.key==='Enter'&&e('ekran-giris').classList.contains('aktif'))girisYap();});
+// ===================== GÜVENLİK KATMANI =====================
+const HESAP_URL = SB_URL + '/functions/v1/hesap';
+const DAN_KOLON = 'id,ad,kullanici,tablo,sinirlar,liste,liste_pdf,kilo,kilo_gecmis,gecmis,not_';
+let YETKI = null;
+try { YETKI = JSON.parse(localStorage.getItem('dt_yetki') || 'null'); } catch (_) { YETKI = null; }
+Object.defineProperty(HDR, 'Authorization', { enumerable: true, configurable: true, get() { return 'Bearer ' + ((YETKI && YETKI.jwt) || SB_KEY); } });
+function yetkiKaydet(y) { YETKI = y; try { if (y) localStorage.setItem('dt_yetki', JSON.stringify(y)); else localStorage.removeItem('dt_yetki'); } catch (_) {} }
+function yetkiOlustur(r) { return { rol: r.rol, id: r.danisan_id || null, kullanici: r.kullanici || '', jwt: r.access_token, refresh: r.refresh_token, exp: r.expires_at }; }
+
+async function hesapCagri(govde, oturumlu) {
+  const basliklar = { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' };
+  if (oturumlu) { await yetkiTazele(); if (YETKI && YETKI.jwt) basliklar['x-oturum'] = YETKI.jwt; }
+  const r = await fetch(HESAP_URL, { method: 'POST', headers: basliklar, body: JSON.stringify(govde) });
+  let j = null; try { j = await r.json(); } catch (_) {}
+  return { durum: r.status, ok: r.ok && j && j.ok, veri: j || {} };
+}
+let _tazeleme = null;
+async function yetkiTazele() {
+  if (!YETKI || !YETKI.refresh) return;
+  if (YETKI.exp - Math.floor(Date.now() / 1000) > 120) return;
+  if (!_tazeleme) _tazeleme = (async () => {
+    try {
+      const r = await hesapCagri({ islem: 'yenile', refresh: YETKI.refresh }, false);
+      if (r.ok) yetkiKaydet(yetkiOlustur(r.veri));
+      else if (r.durum === 401) { yetkiKaydet(null); oturumDustu(); }
+    } catch (_) {} finally { _tazeleme = null; }
+  })();
+  await _tazeleme;
+}
+function oturumDustu() {
+  try { localStorage.removeItem('dt_oturum'); } catch (_) {}
+  mevcutDanisanId = null; danisanlar = []; ekranGoster('giris');
+  const h = e('hata-mesaj'); if (h) h.textContent = 'Oturumunuz sona erdi, lütfen yeniden giriş yapın.';
+}
+// REST yardımcıları (jeton süresi dolmak üzereyse önce yenilenir)
+async function sbGet(t, q) {
+  await yetkiTazele();
+  const asil = (YETKI && YETKI.rol === 'admin') ? t : (t === 'ayarlar' ? 'ayarlar_acik' : t);
+  let r = await fetch(`${SB_URL}/rest/v1/${asil}${q ? '?' + q : ''}`, { headers: HDR });
+  if (asil !== t && !r.ok) r = await fetch(`${SB_URL}/rest/v1/${t}${q ? '?' + q : ''}`, { headers: HDR });
+  return r.json();
+}
+async function sbPost(t, d) { await yetkiTazele(); const r = await fetch(`${SB_URL}/rest/v1/${t}`, { method: 'POST', headers: { ...HDR, Prefer: 'return=representation' }, body: JSON.stringify(d) }); return r.json(); }
+async function sbPatch(t, q, d) { await yetkiTazele(); const r = await fetch(`${SB_URL}/rest/v1/${t}?${q}`, { method: 'PATCH', headers: { ...HDR, Prefer: 'return=representation' }, body: JSON.stringify(d) }); return r.json(); }
+async function sbDelete(t, q) { await yetkiTazele(); await fetch(`${SB_URL}/rest/v1/${t}?${q}`, { method: 'DELETE', headers: HDR }); }
+
+async function ayarlariYukle() {
+  const a = await sbGet('ayarlar', 'id=eq.1');
+  if (a && a[0]) {
+    ayarlar = Object.assign(ayarlar, a[0].veri);
+    if (a[0].veri.besinler) {
+      const dbB = a[0].veri.besinler;
+      BESINLER = BESINLER.map(def => { const db = dbB.find(b => b.ad === def.ad); return db ? Object.assign({}, def, db) : def; });
+      dbB.forEach(db => { if (!BESINLER.find(b => b.ad === db.ad)) BESINLER.push(db); });
+    }
+  }
+}
+async function danisanlariYukle() {
+  const rol = YETKI && YETKI.rol;
+  let q = 'order=id.asc';
+  if (rol === 'danisan') q = `id=eq.${YETKI.id}&select=${DAN_KOLON}`;
+  else if (rol === 'admin') q = `select=${DAN_KOLON}&order=id.asc`;
+  const d = await sbGet('danisanlar', q);
+  if (d && Array.isArray(d)) danisanlar = d;
+}
+
+async function baslat() {
+  const bagimsiz = (function () { try { return JSON.parse(localStorage.getItem('dt_oturum') || 'null'); } catch (_) { return null; } })();
+  try {
+    await yetkiTazele();
+    if (YETKI) { await ayarlariYukle(); await danisanlariYukle(); }
+    else {
+      await ayarlariYukle();
+      if (bagimsiz && bagimsiz.rol === 'danisan') { const d = await sbGet('danisanlar', `id=eq.${bagimsiz.id}&select=${DAN_KOLON}`); if (Array.isArray(d)) danisanlar = d; }
+    }
+  } catch (err) { console.log(err); }
+  ayarlariUygula(); tabloCSSDegiskenleriniUygula(); saatiGuncelle();
+  setInterval(saatiGuncelle, 30000);
+  setInterval(otomatikSifirlamaKontrol, 5 * 60 * 1000);
+  e('yukleniyor').style.display = 'none';
+  try {
+    if (YETKI && YETKI.rol === 'admin') { await oturumAcildi(); ekranGoster('admin'); return; }
+    if (YETKI && YETKI.rol === 'danisan') { const d = danisanlar.find(c => c.id === YETKI.id); if (d) { danisanGirisYap(d); return; } }
+    if (bagimsiz) {
+      if (bagimsiz.rol === 'admin' && bagimsiz.adi && bagimsiz.sifre) {            // eski oturum: sessizce yeni sisteme geç
+        const r = await hesapCagri({ islem: 'giris', rol: 'admin', kullanici: bagimsiz.adi, sifre: bagimsiz.sifre }, false);
+        if (r.ok) { yetkiKaydet(yetkiOlustur(r.veri)); localStorage.removeItem('dt_oturum'); await ayarlariYukle(); await danisanlariYukle(); ayarlariUygula(); ekranGoster('admin'); return; }
+      } else if (bagimsiz.rol === 'danisan') {
+        const d = danisanlar.find(c => c.id === bagimsiz.id); if (d) { danisanGirisYap(d); return; }
+        const h = e('hata-mesaj'); if (h) h.textContent = 'Güvenlik güncellemesi nedeniyle yeniden giriş yapmanız gerekiyor.';
+      }
+      localStorage.removeItem('dt_oturum');
+    }
+  } catch (err) {}
+  ekranGoster('giris');
+}
+async function oturumAcildi() { if (YETKI && YETKI.rol === 'admin' && YETKI.kullanici && !ayarlar.adminAdi) ayarlar.adminAdi = YETKI.kullanici; }
+
+async function girisYap() {
+  const u = e('kullanici-adi').value.trim(), p = e('sifre').value;
+  const hata = e('hata-mesaj'), btn = e('giris-btn');
+  hata.textContent = ''; btn.textContent = 'Giriş yapılıyor...'; btn.disabled = true;
+  try {
+    const r = await hesapCagri({ islem: 'giris', rol: mevcutRol, kullanici: u, sifre: p }, false);
+    if (r.ok) {
+      yetkiKaydet(yetkiOlustur(r.veri)); try { localStorage.removeItem('dt_oturum'); } catch (_) {}
+      await ayarlariYukle(); await danisanlariYukle(); await oturumAcildi(); ayarlariUygula();
+      if (mevcutRol === 'admin') ekranGoster('admin');
+      else { const d = danisanlar.find(c => c.id === YETKI.id); if (d) danisanGirisYap(d); else hata.textContent = 'Hesap yüklenemedi.'; }
+    } else if (r.durum === 401 || r.durum === 429 || r.durum === 400) {
+      hata.textContent = r.veri.hata || 'Kullanıcı adı veya şifre hatalı.';
+    } else {
+      hata.textContent = 'Sunucuya ulaşılamadı. Biraz sonra tekrar deneyin.';
+    }
+  } catch (err) { hata.textContent = 'Bağlantı hatası. İnternet bağlantınızı kontrol edin.'; }
+  btn.textContent = 'Giriş Yap'; btn.disabled = false;
+}
+function cikisYap() {
+  if (!confirm('Güvenli çıkış yapılacak. Bu cihazda oturum kapatılacak.')) return;
+  yetkiKaydet(null); try { localStorage.removeItem('dt_oturum'); } catch (_) {}
+  danisanlar = []; mevcutDanisanId = null; e('kullanici-adi').value = ''; e('sifre').value = ''; e('hata-mesaj').textContent = ''; ekranGoster('giris');
+}
+
+async function danisaniSunucuyaKaydet(d) {
+  const govde = { tablo: d.tablo, kilo: d.kilo || null };
+  if (YETKI && YETKI.rol === 'admin') { govde.ad = d.ad; govde.not_ = d.not_; govde.gecmis = d.gecmis || []; }
+  else if (!YETKI) { govde.ad = d.ad; govde.not_ = d.not_; govde.gecmis = d.gecmis || []; }
+  await sbPatch('danisanlar', `id=eq.${d.id}`, govde);
+}
+async function danisanEkle() {
+  const ad = e('yeni-ad').value.trim(), kul = e('yeni-kullanici').value.trim().toLowerCase(), sifre = e('yeni-sifre').value, not_ = e('yeni-not').value.trim();
+  const hata = e('ekle-hata'); hata.textContent = '';
+  if (!ad || !kul || !sifre) { hata.textContent = 'Ad, kullanıcı adı ve şifre zorunludur.'; return; }
+  if (sifre.length < 4) { hata.textContent = 'Şifre en az 4 karakter olmalı.'; return; }
+  if (danisanlar.find(d => d.kullanici === kul)) { hata.textContent = 'Bu kullanıcı adı kullanılıyor.'; return; }
+  try {
+    const r = await hesapCagri({ islem: 'danisan-ekle', ad, kullanici: kul, sifre, not_, tablo: bosTabloOlustur() }, true);
+    if (!r.ok) { hata.textContent = r.veri.hata || 'Kayıt sırasında hata oluştu.'; return; }
+    danisanlar.push(r.veri.danisan);
+    ['yeni-ad', 'yeni-kullanici', 'yeni-sifre', 'yeni-not'].forEach(id => e(id).value = '');
+    modalKapat('modal-ekle'); danisanListesiOlustur();
+  } catch (err) { hata.textContent = 'Kayıt sırasında hata oluştu.'; }
+}
+async function danisanGuncelle() {
+  const id = parseInt(e('duzenle-id').value), d = danisanlar.find(c => c.id === id);
+  d.ad = e('duzenle-ad').value.trim() || d.ad;
+  const ys = e('duzenle-sifre').value;
+  d.not_ = e('duzenle-not').value.trim();
+  await danisaniSunucuyaKaydet(d);
+  if (ys) {
+    const r = await hesapCagri({ islem: 'danisan-sifre', danisan_id: id, yeni: ys }, true);
+    if (!r.ok) alert(r.veri.hata || 'Şifre değiştirilemedi.');
+  }
+  modalKapat('modal-duzenle'); detayIcerigiOlustur(d); e('detay-adi').textContent = d.ad;
+}
+async function danisanSil() {
+  if (!confirm('Bu danışan silinecek. Silinen danışanlar bölümünde saklanacak.')) return;
+  const d = danisanlar.find(c => c.id === secilenDanisanId); if (!d) return;
+  const r = await hesapCagri({ islem: 'danisan-sil', danisan_id: d.id }, true);
+  if (!r.ok) { bildirimGoster('Silinemedi: ' + (r.veri.hata || 'hata'), 'hata', 3000); return; }
+  danisanlar = danisanlar.filter(c => c.id !== secilenDanisanId);
+  ekranGoster('admin'); bildirimGoster('✓ Danışan silindi ve arşivlendi', 'basarili', 2500);
+}
+async function silinenGeriAl(id) {
+  if (!confirm('Bu danışan ana listeye geri eklenecek. Emin misiniz?')) return;
+  const r = await hesapCagri({ islem: 'danisan-geri', silinen_id: id }, true);
+  if (!r.ok) { bildirimGoster('Geri eklenemedi: ' + (r.veri.hata || 'hata'), 'hata', 3000); return; }
+  const y = r.veri.danisan; if (y) danisanlar.push(y);
+  const ov = document.getElementById('silinen-overlay'); if (ov) ov.remove();
+  silinenEkraniAc();
+  alert('Danışan geri eklendi.\nKullanıcı adı: ' + y.kullanici + '\nGeçici şifre: ' + r.veri.gecici_sifre + '\n\nBu şifreyi danışana iletebilirsiniz, kendisi Profil bölümünden değiştirebilir.');
+}
+async function danisanSifreDegistir() {
+  const eski = e('profil-eski-sifre').value, yeni = e('profil-yeni-sifre').value, msg = e('profil-mesaj');
+  if (!yeni || yeni.length < 4) { msg.style.color = 'var(--renk-tehlike)'; msg.textContent = 'Yeni şifre en az 4 karakter olmalı.'; return; }
+  const r = await hesapCagri({ islem: 'sifre-degistir', eski, yeni }, true);
+  if (!r.ok) { msg.style.color = 'var(--renk-tehlike)'; msg.textContent = r.veri.hata || 'Şifre değiştirilemedi.'; return; }
+  yetkiKaydet(yetkiOlustur(r.veri));
+  e('profil-eski-sifre').value = ''; e('profil-yeni-sifre').value = '';
+  msg.style.color = 'var(--renk-ana)'; msg.textContent = '✓ Şifre güncellendi!'; setTimeout(() => msg.textContent = '', 3000);
+}
+async function adminHesapGuncelle() {
+  const yAd = e('ayar-admin-adi').value.trim(), eS = e('ayar-eski-sifre').value, yS = e('ayar-yeni-sifre').value, msg = e('ayar-hesap-mesaj');
+  if (!yAd) { msg.style.color = 'var(--renk-tehlike)'; msg.textContent = 'Kullanıcı adı boş olamaz.'; return; }
+  const r = await hesapCagri({ islem: 'admin-hesap', eski: eS, adi: yAd, yeni: yS }, true);
+  if (!r.ok) { msg.style.color = 'var(--renk-tehlike)'; msg.textContent = r.veri.hata || 'Güncellenemedi.'; return; }
+  yetkiKaydet(yetkiOlustur(r.veri)); ayarlar.adminAdi = yAd;
+  e('ayar-eski-sifre').value = ''; e('ayar-yeni-sifre').value = '';
+  msg.style.color = 'var(--renk-ana)'; msg.textContent = '✓ Hesap güncellendi!'; setTimeout(() => msg.textContent = '', 3000);
+}
+function sifreSifirla() { const m = e('sifirla-mesaj'); if (m) { m.style.color = 'var(--renk-tehlike)'; m.textContent = 'Şifre sıfırlama için Supabase panelini kullanın.'; } }
+// ===================== /GÜVENLİK KATMANI =====================
+function guvenlikPaneliOlustur() {
+  const el = e('guvenlik-bolum'); if (!el) return;
+  if (!(YETKI && YETKI.rol === 'admin')) { el.innerHTML = ''; return; }
+  el.innerHTML = `<div class="ayar-bolum"><div class="ayar-baslik">🔒 Güvenlik</div>
+    <div style="font-size:13px;color:var(--renk-metin2);margin-bottom:10px;">Danışan şifrelerini güvenli biçime geçirir. Danışanlar bir şey fark etmez; kendi şifreleriyle girmeye devam eder.</div>
+    <button class="btn-ana" onclick="guvenlikTopluGecis()">Tüm danışanları güvenli sisteme geçir</button>
+    <button onclick="guvenlikTemizle()" style="margin-top:8px;background:none;border:1.5px solid var(--renk-sinir);border-radius:var(--radius);padding:12px;font-size:14px;color:var(--renk-metin2);cursor:pointer;width:100%;">Eski açık şifreleri sil</button>
+    <div id="guvenlik-mesaj" style="font-size:13px;margin-top:8px;"></div></div>`;
+}
+async function guvenlikTopluGecis() {
+  const m = e('guvenlik-mesaj'); m.textContent = 'İşleniyor...';
+  let toplam = 0, gecilemez = [];
+  for (let i = 0; i < 15; i++) {
+    const r = await hesapCagri({ islem: 'toplu-gecis' }, true);
+    if (!r.ok) { m.textContent = 'Hata: ' + (r.veri.hata || r.veri.ayrinti || r.durum); return; }
+    toplam += r.veri.islenen; gecilemez = r.veri.gecilemez || [];
+    if (!r.veri.kalan) break;
+    m.textContent = `İşleniyor... (${toplam} danışan geçirildi)`;
+  }
+  m.textContent = `✓ Tamam. ${toplam} danışan geçirildi.` + (gecilemez.length ? ` Şifresi okunamayanlar (ilk girişte kendiliğinden geçer): ${gecilemez.join(', ')}` : '');
+}
+async function guvenlikTemizle() {
+  if (!confirm('Eski açık şifreler silinecek. Önce "Tüm danışanları güvenli sisteme geçir" butonuna bastığınızdan emin olun. Devam edilsin mi?')) return;
+  const r = await hesapCagri({ islem: 'duz-sifre-temizle' }, true), m = e('guvenlik-mesaj');
+  m.textContent = r.ok ? `✓ ${r.veri.temizlenen} açık şifre silindi.` + (r.veri.atlanan ? ` (${r.veri.atlanan} danışan henüz geçirilmediği için atlandı)` : '') : 'Hata: ' + (r.veri.hata || r.veri.ayrinti || r.durum);
+}
+
 baslat();
 </script>
 </body>
