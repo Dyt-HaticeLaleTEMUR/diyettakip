@@ -2584,6 +2584,7 @@ function danisanListesiOlustur() {
     <button onclick="silinenEkraniAc()" style="background:#fff3e0;border:1.5px solid #ffb74d;border-radius:10px;padding:8px 12px;font-size:13px;cursor:pointer;color:#e65100;font-weight:600;">🗂 Silinen Danışanlar</button>
     <button onclick="ekranGoster('ayarlar')" style="background:var(--renk-ana-acik);border:1.5px solid var(--renk-sinir);border-radius:10px;padding:8px 14px;font-size:13px;cursor:pointer;color:var(--renk-ana);font-weight:600;">⚙ Ayarlar</button>
   </div>`;
+  el.innerHTML+=pushOzetHtml();
   if(!danisanlar.length){el.innerHTML+=`<div class="bos-durum"><div class="bos-ikon">👥</div><p>Henüz danışan yok.<br>Sağ alttaki + butonuna basın.</p></div>`;return;}
   danisanlar.forEach(d=>{
     const t=Object.values(d.tablo||{}).reduce((s,g)=>s+Object.values(g).reduce((a,v)=>a+v,0),0);
@@ -2591,7 +2592,7 @@ function danisanListesiOlustur() {
     el.innerHTML+=`<div class="danisan-kart" onclick="danisanDetayAc(${d.id})">
       <div class="avatar">${ini}</div>
       <div class="danisan-bilgi"><div class="danisan-ad">${d.ad}</div><div class="danisan-meta">${d.not_||'Not yok'} · @${d.kullanici}</div>${seansListeEtiketi(d)}</div>
-      <span class="rozet">${t} giriş</span>
+      <span style="display:flex;align-items:center;">${pushRozet(d.id)}<span class="rozet">${t} giriş</span></span>
     </div>`;
   });
   el.innerHTML+='<div style="height:80px;"></div>';
@@ -3845,6 +3846,32 @@ async function bildirimZorunluAc() {
   } catch (err) { if (msg) msg.textContent = 'Açılamadı: ' + (err && err.message ? err.message : 'bilinmeyen hata') + ' Tekrar deneyin.'; if (btn) btn.disabled = false; }
 }
 // ===================== /ZORUNLU BİLDİRİM =====================
+
+
+// ===================== BİLDİRİM DURUMU (diyetisyen) =====================
+let PUSH_ACIK = null, PUSH_YUKLENIYOR = false, PUSH_ZAMAN = 0;
+async function pushDurumYukle() {
+  if (PUSH_YUKLENIYOR) return; PUSH_YUKLENIYOR = true;
+  try {
+    const r = await sbGet('push_abonelik', 'select=danisan_id');
+    if (Array.isArray(r)) {
+      PUSH_ACIK = new Set(r.map(x => x.danisan_id)); PUSH_ZAMAN = Date.now();
+      const a = e('ekran-admin'); if (a && a.classList.contains('aktif')) danisanListesiOlustur();
+    }
+  } catch (_) {}
+  PUSH_YUKLENIYOR = false;
+}
+function pushRozet(id) { return PUSH_ACIK ? (PUSH_ACIK.has(id) ? '<span title="Bildirim açık" style="font-size:15px;margin-right:6px;">🔔</span>' : '<span title="Bildirim kapalı" style="font-size:15px;margin-right:6px;opacity:.35;">🔕</span>') : ''; }
+function pushOzetHtml() {
+  if (!(YETKI && YETKI.rol === 'admin')) return '';
+  if (!PUSH_ACIK || Date.now() - PUSH_ZAMAN > 60000) pushDurumYukle();
+  if (!PUSH_ACIK || !danisanlar.length) return '';
+  const kapali = danisanlar.filter(d => !PUSH_ACIK.has(d.id));
+  const acik = danisanlar.length - kapali.length;
+  return `<div style="background:var(--renk-ana-acik);border-radius:12px;padding:10px 12px;margin-bottom:10px;font-size:13px;line-height:1.5;">
+    <b>🔔 Bildirimi açık: ${acik} / ${danisanlar.length}</b>` + (kapali.length ? `<div style="color:var(--renk-metin2);margin-top:3px;">Açmayanlar: ${kapali.map(d => d.ad).join(', ')}</div>` : '') + `</div>`;
+}
+// ===================== /BİLDİRİM DURUMU =====================
 
 baslat();
 </script>
