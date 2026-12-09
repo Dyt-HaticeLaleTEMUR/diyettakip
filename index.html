@@ -3766,19 +3766,40 @@ async function yedekIndir() {
 
 // ===================== ZORUNLU BİLDİRİM (danışan) =====================
 function bildirimEkraniKapat() { const o = e('bildirim-zorunlu'); if (o) o.remove(); }
+
+function bildirimRehberHtml() {
+  const ua = navigator.userAgent || '';
+  const ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const yuklu = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  const paylas = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#007aff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M6 11H5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-1"/></svg>';
+  const arti = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#111" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 8v8M8 12h8"/></svg>';
+  const stil = '<style>@keyframes bdNabiz{0%{box-shadow:0 0 0 0 rgba(231,76,60,.55)}70%{box-shadow:0 0 0 12px rgba(231,76,60,0)}100%{box-shadow:0 0 0 0 rgba(231,76,60,0)}}@keyframes bdParmak{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}.bd-vurgu{animation:bdNabiz 1.4s infinite;border-radius:10px}.bd-parmak{display:inline-block;animation:bdParmak 1.1s infinite;font-size:22px}.bd-adim{display:flex;gap:10px;text-align:left;margin:14px 0}.bd-no{flex:0 0 26px;height:26px;border-radius:50%;background:var(--renk-ana,#2d6a4f);color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center}.bd-kutu{background:#f3f4f6;border-radius:12px;padding:10px;margin-top:8px;text-align:center;color:#111}</style>';
+  if (!ios) {
+    return stil + `<p style="font-size:14px;line-height:1.6;">Bildirimleri alabilmek için uygulamayı telefonunuza yüklemeniz gerekiyor.</p>
+    <div class="bd-adim"><div class="bd-no">1</div><div style="font-size:14px;line-height:1.5;">Chrome'da sağ üstteki <b>⋮ (üç nokta)</b> menüsüne dokunun.</div></div>
+    <div class="bd-adim"><div class="bd-no">2</div><div style="font-size:14px;line-height:1.5;"><b>Uygulamayı yükle</b> veya <b>Ana ekrana ekle</b> seçeneğine dokunun, sonra <b>Yükle</b>'ye basın.</div></div>
+    <div class="bd-adim"><div class="bd-no">3</div><div style="font-size:14px;line-height:1.5;">Ana ekrandaki <b>DiyetTakip</b> simgesinden uygulamayı açın.</div></div>`;
+  }
+  if (yuklu) return `<p style="font-size:14px;line-height:1.6;">Telefonunuzun yazılımı bildirimleri desteklemiyor olabilir (iPhone'da <b>iOS 16.4 veya üstü</b> gerekir). Ayarlar → Genel → Yazılım Güncelleme bölümünden kontrol edebilirsiniz.</p>`;
+  return stil + `<p style="font-size:14px;line-height:1.6;">Bildirimleri alabilmek için uygulamayı <b>ana ekrana eklemeniz</b> gerekiyor. 4 kısa adım:</p>
+    <div class="bd-adim"><div class="bd-no">1</div><div style="flex:1;font-size:14px;line-height:1.5;"><b>Safari</b>'de bu sayfa açıkken alttaki <b>Paylaş</b> simgesine dokunun.
+      <div class="bd-kutu"><div style="display:flex;justify-content:space-around;align-items:center;"><span style="color:#aaa;font-size:20px;">‹</span><span style="color:#aaa;font-size:20px;">›</span><span class="bd-vurgu" style="padding:6px 8px;background:#fff;">${paylas}</span><span style="color:#aaa;font-size:20px;">📖</span><span style="color:#aaa;font-size:20px;">❐</span></div><span class="bd-parmak">👆</span></div></div></div>
+    <div class="bd-adim"><div class="bd-no">2</div><div style="flex:1;font-size:14px;line-height:1.5;">Açılan menüyü <b>yukarı kaydırıp</b> <b>Ana Ekrana Ekle</b> satırına dokunun.
+      <div class="bd-kutu"><div class="bd-vurgu" style="display:flex;justify-content:space-between;align-items:center;background:#fff;padding:10px 12px;"><span style="font-size:14px;">Ana Ekrana Ekle</span>${arti}</div><span class="bd-parmak">👆</span></div></div></div>
+    <div class="bd-adim"><div class="bd-no">3</div><div style="flex:1;font-size:14px;line-height:1.5;">Sağ üstteki <b>Ekle</b> yazısına dokunun.
+      <div class="bd-kutu"><div style="display:flex;justify-content:space-between;align-items:center;"><span style="color:#007aff;font-size:14px;">İptal</span><span style="font-size:13px;">Ana Ekrana Ekle</span><span class="bd-vurgu" style="color:#007aff;font-weight:700;font-size:14px;padding:4px 8px;background:#fff;">Ekle</span></div></div></div></div>
+    <div class="bd-adim"><div class="bd-no">4</div><div style="flex:1;font-size:14px;line-height:1.5;">Safari'yi kapatın, telefonun <b>ana ekranındaki DiyetTakip simgesinden</b> açın ve giriş yapın. Bildirim izni orada sorulacak.</div></div>
+    <p style="font-size:12px;color:var(--renk-metin2);">WhatsApp veya başka bir uygulamadan açtıysanız önce bağlantıyı <b>Safari'de açın</b>.</p>`;
+}
 function bildirimEkraniGoster(durum, ek) {
   bildirimEkraniKapat();
   const d = danisanlar.find(c => c.id === mevcutDanisanId);
   const ad = d ? String(d.ad || '').split(' ')[0] : '';
   const ov = document.createElement('div'); ov.id = 'bildirim-zorunlu';
-  ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:var(--renk-bg,#fff);display:flex;align-items:center;justify-content:center;padding:24px;overflow:auto;';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:var(--renk-bg,#fff);display:flex;padding:24px;overflow:auto;';
   let govde = '';
   if (durum === 'desteklenmiyor') {
-    govde = `<p style="font-size:14px;line-height:1.6;color:var(--renk-metin2);">Bu tarayıcı bildirimleri desteklemiyor.</p>
-      <div style="text-align:left;background:var(--renk-ana-acik);border-radius:12px;padding:14px;font-size:13px;line-height:1.6;margin:14px 0;">
-        <b>iPhone:</b> Safari'de bu sayfayı açın → Paylaş simgesi → <b>Ana Ekrana Ekle</b>. Sonra uygulamayı ana ekrandaki simgeden açın.<br>
-        <b>Android:</b> Chrome'da bu sayfayı açın → menü → <b>Uygulamayı yükle / Ana ekrana ekle</b>.</div>
-      <button class="btn-ana" onclick="bildirimEkraniKapat()">Şimdilik devam et</button>`;
+    govde = bildirimRehberHtml() + `<button class="btn-ana" style="margin-top:6px;" onclick="bildirimEkraniKapat()">Şimdilik devam et</button>`;
   } else if (durum === 'engelli') {
     govde = `<p style="font-size:14px;line-height:1.6;color:var(--renk-metin2);">Bildirim izni kapalı. Devam etmek için telefonunuzun ayarlarından bu uygulama (veya tarayıcı) için <b>bildirimlere izin verin</b>, sonra aşağıdaki düğmeye basın.</p>
       <button class="btn-ana" onclick="bildirimZorunluKontrol()">Tekrar kontrol et</button>`;
@@ -3786,7 +3807,7 @@ function bildirimEkraniGoster(durum, ek) {
     govde = `<p style="font-size:14px;line-height:1.6;color:var(--renk-metin2);">Seans ve ödeme hatırlatmalarını zamanında alabilmeniz için bildirimleri açmanız gerekiyor.</p>
       <button class="btn-ana" id="bildirim-zorunlu-btn" onclick="bildirimZorunluAc()">🔔 Bildirimleri Aktif Et</button>`;
   }
-  ov.innerHTML = `<div style="max-width:340px;width:100%;text-align:center;">
+  ov.innerHTML = `<div style="max-width:360px;width:100%;text-align:center;margin:auto;">
     <div style="font-size:48px;margin-bottom:10px;">🔔</div>
     <h2 style="margin:0 0 10px;font-size:20px;color:var(--renk-metin);">${ad ? 'Merhaba ' + ad + ',' : 'Merhaba,'}</h2>
     ${govde}
