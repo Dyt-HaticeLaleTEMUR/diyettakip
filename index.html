@@ -3723,10 +3723,11 @@ function sifreSifirla() { const m = e('sifirla-mesaj'); if (m) { m.style.color =
 function guvenlikPaneliOlustur() {
   const el = e('guvenlik-bolum'); if (!el) return;
   if (!(YETKI && YETKI.rol === 'admin')) { el.innerHTML = ''; return; }
-  el.innerHTML = `<div class="ayar-bolum"><div class="ayar-baslik">🔒 Güvenlik</div>
+  el.innerHTML = `<div class="ayar-bolum"><div class="ayar-baslik">🔒 Güvenlik ve Yedek</div>
     <div style="font-size:13px;color:var(--renk-metin2);margin-bottom:10px;">Danışan şifrelerini güvenli biçime geçirir. Danışanlar bir şey fark etmez; kendi şifreleriyle girmeye devam eder.</div>
     <button class="btn-ana" onclick="guvenlikTopluGecis()">Tüm danışanları güvenli sisteme geçir</button>
     <button onclick="guvenlikTemizle()" style="margin-top:8px;background:none;border:1.5px solid var(--renk-sinir);border-radius:var(--radius);padding:12px;font-size:14px;color:var(--renk-metin2);cursor:pointer;width:100%;">Eski açık şifreleri sil</button>
+    <button onclick="yedekIndir()" style="margin-top:8px;background:var(--renk-ana-acik);border:1.5px solid var(--renk-ana);border-radius:var(--radius);padding:12px;font-size:14px;color:var(--renk-ana);font-weight:600;cursor:pointer;width:100%;">💾 Tüm veriyi yedek olarak indir</button>
     <div id="guvenlik-mesaj" style="font-size:13px;margin-top:8px;"></div></div>`;
 }
 async function guvenlikTopluGecis() {
@@ -3745,6 +3746,22 @@ async function guvenlikTemizle() {
   if (!confirm('Eski açık şifreler silinecek. Önce "Tüm danışanları güvenli sisteme geçir" butonuna bastığınızdan emin olun. Devam edilsin mi?')) return;
   const r = await hesapCagri({ islem: 'duz-sifre-temizle' }, true), m = e('guvenlik-mesaj');
   m.textContent = r.ok ? `✓ ${r.veri.temizlenen} açık şifre silindi.` + (r.veri.atlanan ? ` (${r.veri.atlanan} danışan henüz geçirilmediği için atlandı)` : '') : 'Hata: ' + (r.veri.hata || r.veri.ayrinti || r.durum);
+}
+
+async function yedekIndir() {
+  const m = e('guvenlik-mesaj'); m.style.color = 'var(--renk-metin2)'; m.textContent = 'Yedek hazırlanıyor...';
+  try {
+    const dan = await sbGet('danisanlar', `select=${DAN_KOLON},liste_gecmis&order=id.asc`);
+    const sil = await sbGet('silinen_danisanlar', 'select=id,orijinal_id,ad,kullanici,not_,tablo,sinirlar,gecmis,kilo,kilo_gecmis,liste,liste_pdf,silinme_tarihi&order=id.asc');
+    const ay = await sbGet('ayarlar', 'id=eq.1');
+    if (!Array.isArray(dan) || !Array.isArray(ay)) throw new Error('Veri okunamadı');
+    const veri = (ay[0] && ay[0].veri) ? { ...ay[0].veri } : {}; delete veri.adminSifre;
+    const yedek = { surum: 1, tarih: new Date().toISOString(), danisanlar: dan, silinen_danisanlar: Array.isArray(sil) ? sil : [], ayarlar: veri };
+    const blob = new Blob([JSON.stringify(yedek)], { type: 'application/json' });
+    const a = document.createElement('a'); const t = new Date(); const gun = t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
+    a.href = URL.createObjectURL(blob); a.download = 'diyettakip-yedek-' + gun + '.json'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    m.style.color = 'var(--renk-ana)'; m.textContent = `✓ Yedek indirildi (${dan.length} danışan, ${yedek.silinen_danisanlar.length} silinmiş kayıt).`;
+  } catch (err) { m.style.color = 'var(--renk-tehlike)'; m.textContent = 'Yedek alınamadı: ' + err.message; }
 }
 
 baslat();
