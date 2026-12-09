@@ -3768,6 +3768,7 @@ async function yedekIndir() {
 // ===================== ZORUNLU BİLDİRİM (danışan) =====================
 function bildirimEkraniKapat() { const o = e('bildirim-zorunlu'); if (o) o.remove(); }
 
+const stilBd = '<style>.bd-adim{display:flex;gap:10px;text-align:left;margin:12px 0}.bd-no{flex:0 0 26px;height:26px;border-radius:50%;background:var(--renk-ana,#2d6a4f);color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center}</style>';
 function bildirimRehberHtml() {
   const ua = navigator.userAgent || '';
   const ios = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -3802,8 +3803,16 @@ function bildirimEkraniGoster(durum, ek) {
   if (durum === 'desteklenmiyor') {
     govde = bildirimRehberHtml() + `<button class="btn-ana" style="margin-top:6px;" onclick="bildirimEkraniKapat()">Şimdilik devam et</button>`;
   } else if (durum === 'engelli') {
-    govde = `<p style="font-size:14px;line-height:1.6;color:var(--renk-metin2);">Bildirim izni kapalı. Devam etmek için telefonunuzun ayarlarından bu uygulama (veya tarayıcı) için <b>bildirimlere izin verin</b>, sonra aşağıdaki düğmeye basın.</p>
-      <button class="btn-ana" onclick="bildirimZorunluKontrol()">Tekrar kontrol et</button>`;
+    const ios = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+    const adimlar = ios
+      ? `<div class="bd-adim"><div class="bd-no">1</div><div style="font-size:14px;line-height:1.5;">iPhone <b>Ayarlar</b> uygulamasını açın, aşağı kaydırıp <b>DiyetTakip</b>'e dokunun.</div></div>
+         <div class="bd-adim"><div class="bd-no">2</div><div style="font-size:14px;line-height:1.5;"><b>Bildirimler</b>'e girin ve <b>Bildirimlere İzin Ver</b>'i açın.</div></div>`
+      : `<div class="bd-adim"><div class="bd-no">1</div><div style="font-size:14px;line-height:1.5;">Tarayıcının (Chrome) adres çubuğundaki <b>kilit simgesine</b> dokunun → <b>İzinler</b> (veya Site ayarları) → <b>Bildirimler</b> → <b>İzin ver</b> seçin.</div></div>
+         <div class="bd-adim"><div class="bd-no">2</div><div style="font-size:14px;line-height:1.5;">Bulamazsanız: Chrome ⋮ menüsü → <b>Ayarlar</b> → <b>Site ayarları</b> → <b>Bildirimler</b> → listeden <b>dyt-haticelaletemur.github.io</b> sitesini bulup <b>İzin ver</b> yapın.</div></div>
+         <div class="bd-adim"><div class="bd-no">3</div><div style="font-size:14px;line-height:1.5;">Uygulamayı ana ekrandan açtıysanız: ana ekrandaki simgeye <b>uzun basın</b> → <b>Uygulama bilgisi</b> → <b>Bildirimler</b> → açın.</div></div>`;
+    govde = `<p style="font-size:14px;line-height:1.6;color:var(--renk-metin2);">Bildirim izni kapalı görünüyor. Açmak için:</p>` + stilBd + adimlar +
+      `<button class="btn-ana" onclick="bildirimZorunluKontrol(true)">Tekrar kontrol et</button>
+       <button onclick="location.reload()" style="margin-top:8px;background:none;border:1.5px solid var(--renk-sinir);border-radius:var(--radius);padding:10px;font-size:14px;width:100%;cursor:pointer;">Sayfayı yenile</button>` + (ek === 'ISRAR' ? `<button class="btn-ana" style="margin-top:8px;opacity:.85;" onclick="bildirimEkraniKapat()">Şimdilik devam et</button>` : '');
   } else {
     govde = `<p style="font-size:14px;line-height:1.6;color:var(--renk-metin2);">Seans ve ödeme hatırlatmalarını zamanında alabilmeniz için bildirimleri açmanız gerekiyor.</p>
       <button class="btn-ana" id="bildirim-zorunlu-btn" onclick="bildirimZorunluAc()">🔔 Bildirimleri Aktif Et</button>`;
@@ -3817,7 +3826,7 @@ function bildirimEkraniGoster(durum, ek) {
   </div>`;
   document.body.appendChild(ov);
 }
-async function bildirimZorunluKontrol() {
+async function bildirimZorunluKontrol(elle) {
   try {
     if (!mevcutDanisanId || (YETKI && YETKI.rol === 'admin')) return;
     if (!bildirimDestekli()) { bildirimEkraniGoster('desteklenmiyor'); return; }
@@ -3828,7 +3837,12 @@ async function bildirimZorunluKontrol() {
       await bildirimAboneliginiKaydet(sub);
       bildirimEkraniKapat(); return;
     }
-    bildirimEkraniGoster(Notification.permission === 'denied' ? 'engelli' : 'iste');
+    if (Notification.permission === 'denied') {
+      bildirimEkraniGoster('engelli', elle === true ? 'ISRAR' : '');
+      if (elle === true) { const m = e('bildirim-zorunlu-mesaj'); if (m) m.textContent = 'İzin hâlâ kapalı görünüyor. Yukarıdaki adımları uygulayıp tekrar deneyin.'; }
+      return;
+    }
+    bildirimEkraniGoster('iste');
   } catch (err) { bildirimEkraniGoster('iste', 'Bildirim durumu okunamadı: ' + (err && err.message ? err.message : 'hata')); }
 }
 async function bildirimZorunluAc() {
