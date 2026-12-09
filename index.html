@@ -2518,7 +2518,7 @@ function danisanGirisYap(d) {
   ayarlariUygula();
   danisanRenkleriYukle();
   altNavSec(0);
-  setTimeout(bildirimAbonelikYenile, 1500);
+  setTimeout(bildirimZorunluKontrol, 200);
 }
 
 function altNavSec(idx) {
@@ -3763,6 +3763,67 @@ async function yedekIndir() {
     m.style.color = 'var(--renk-ana)'; m.textContent = `✓ Yedek indirildi (${dan.length} danışan, ${yedek.silinen_danisanlar.length} silinmiş kayıt).`;
   } catch (err) { m.style.color = 'var(--renk-tehlike)'; m.textContent = 'Yedek alınamadı: ' + err.message; }
 }
+
+// ===================== ZORUNLU BİLDİRİM (danışan) =====================
+function bildirimEkraniKapat() { const o = e('bildirim-zorunlu'); if (o) o.remove(); }
+function bildirimEkraniGoster(durum, ek) {
+  bildirimEkraniKapat();
+  const d = danisanlar.find(c => c.id === mevcutDanisanId);
+  const ad = d ? String(d.ad || '').split(' ')[0] : '';
+  const ov = document.createElement('div'); ov.id = 'bildirim-zorunlu';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:var(--renk-bg,#fff);display:flex;align-items:center;justify-content:center;padding:24px;overflow:auto;';
+  let govde = '';
+  if (durum === 'desteklenmiyor') {
+    govde = `<p style="font-size:14px;line-height:1.6;color:var(--renk-metin2);">Bu tarayıcı bildirimleri desteklemiyor.</p>
+      <div style="text-align:left;background:var(--renk-ana-acik);border-radius:12px;padding:14px;font-size:13px;line-height:1.6;margin:14px 0;">
+        <b>iPhone:</b> Safari'de bu sayfayı açın → Paylaş simgesi → <b>Ana Ekrana Ekle</b>. Sonra uygulamayı ana ekrandaki simgeden açın.<br>
+        <b>Android:</b> Chrome'da bu sayfayı açın → menü → <b>Uygulamayı yükle / Ana ekrana ekle</b>.</div>
+      <button class="btn-ana" onclick="bildirimEkraniKapat()">Şimdilik devam et</button>`;
+  } else if (durum === 'engelli') {
+    govde = `<p style="font-size:14px;line-height:1.6;color:var(--renk-metin2);">Bildirim izni kapalı. Devam etmek için telefonunuzun ayarlarından bu uygulama (veya tarayıcı) için <b>bildirimlere izin verin</b>, sonra aşağıdaki düğmeye basın.</p>
+      <button class="btn-ana" onclick="bildirimZorunluKontrol()">Tekrar kontrol et</button>`;
+  } else {
+    govde = `<p style="font-size:14px;line-height:1.6;color:var(--renk-metin2);">Seans ve ödeme hatırlatmalarını zamanında alabilmeniz için bildirimleri açmanız gerekiyor.</p>
+      <button class="btn-ana" id="bildirim-zorunlu-btn" onclick="bildirimZorunluAc()">🔔 Bildirimleri Aktif Et</button>`;
+  }
+  ov.innerHTML = `<div style="max-width:340px;width:100%;text-align:center;">
+    <div style="font-size:48px;margin-bottom:10px;">🔔</div>
+    <h2 style="margin:0 0 10px;font-size:20px;color:var(--renk-metin);">${ad ? 'Merhaba ' + ad + ',' : 'Merhaba,'}</h2>
+    ${govde}
+    <div id="bildirim-zorunlu-mesaj" style="font-size:13px;color:#c0392b;margin-top:10px;min-height:18px;">${ek || ''}</div>
+    <button onclick="cikisYap()" style="margin-top:14px;background:none;border:none;color:var(--renk-metin2);font-size:13px;text-decoration:underline;cursor:pointer;">Çıkış yap</button>
+  </div>`;
+  document.body.appendChild(ov);
+}
+async function bildirimZorunluKontrol() {
+  try {
+    if (!mevcutDanisanId || (YETKI && YETKI.rol === 'admin')) return;
+    if (!bildirimDestekli()) { bildirimEkraniGoster('desteklenmiyor'); return; }
+    if (Notification.permission === 'granted') {
+      const reg = await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64UrlToUint8(VAPID_PUBLIC_KEY) });
+      await bildirimAboneliginiKaydet(sub);
+      bildirimEkraniKapat(); return;
+    }
+    bildirimEkraniGoster(Notification.permission === 'denied' ? 'engelli' : 'iste');
+  } catch (err) { bildirimEkraniGoster('iste', 'Bildirim durumu okunamadı: ' + (err && err.message ? err.message : 'hata')); }
+}
+async function bildirimZorunluAc() {
+  const msg = e('bildirim-zorunlu-mesaj'), btn = e('bildirim-zorunlu-btn');
+  if (msg) msg.textContent = ''; if (btn) btn.disabled = true;
+  try {
+    const izin = await Notification.requestPermission();
+    if (izin === 'denied') { bildirimEkraniGoster('engelli'); return; }
+    if (izin !== 'granted') { if (msg) msg.textContent = 'İzin verilmedi. Lütfen "İzin ver" seçeneğine basın.'; if (btn) btn.disabled = false; return; }
+    const reg = await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64UrlToUint8(VAPID_PUBLIC_KEY) });
+    await bildirimAboneliginiKaydet(sub);
+    bildirimEkraniKapat(); bildirimGoster('✓ Bildirimler açıldı', 'basarili', 2500);
+  } catch (err) { if (msg) msg.textContent = 'Açılamadı: ' + (err && err.message ? err.message : 'bilinmeyen hata') + ' Tekrar deneyin.'; if (btn) btn.disabled = false; }
+}
+// ===================== /ZORUNLU BİLDİRİM =====================
 
 baslat();
 </script>
