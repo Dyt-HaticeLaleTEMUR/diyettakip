@@ -1828,7 +1828,8 @@ function sKopya(s) { return JSON.parse(JSON.stringify(s)); }
 function sNormal(s) {
   const eskiKayit = !!(s && s.v !== 2);               // sürüm 2 öncesi: ödeme tarihi = son seans günüydü
   const b = seansBos(); const k = Object.assign(b, s || {}); k.v = 2;
-  k.bil = Object.assign({ son1: false, tamam: false, gun: null }, k.bil || {});
+  k.bil = Object.assign({ son1: false, tamam: false, gun: null, ekstra: 0 }, k.bil || {});
+  k.bildirimKapali = k.bildirimKapali === true;
   k.log = Array.isArray(k.log) ? k.log : [];
   k.ekstra = Math.max(0, parseInt(k.ekstra, 10) || 0);
   if (eskiKayit && k.paket && k.hak === 0 && k.odeme) k.odeme = sTarihEkle(k.odeme, 7); // eski kayıt: son seans + 1 hafta
@@ -1907,11 +1908,13 @@ function seansGeriAl(s0) {
   if (!s.onceki) return { hata: 'Geri alınacak işlem yok.' };
   const geri = sNormal(sKopya(s.onceki));
   geri.onceki = null;
-  geri.bil = { son1: false, tamam: false, gun: s.bil.gun };
+  geri.bil = { son1: false, tamam: false, gun: s.bil.gun, ekstra: geri.ekstra };
+  geri.bildirimKapali = s.bildirimKapali;                       // geri alma, bildirim açık/kapalı seçimini değiştirmez
   return { s: geri };
 }
 
 const SEANS_MSG_TAMAM = '4 seanslık görüşmenizi tamamladınız. Bir sonraki görüşmeye kadar olan sürede ödemenizi yapabilirsiniz.';
+const SEANS_MSG_EKSTRA = '4 seanslık görüşmenizi tamamladınız. Ekstra {ekstra}. seanstasınız. Lütfen ödemenizi gerçekleştiriniz.';
 function seansMsgSon1(odeme) { return 'Paketinizde son 1 seans hakkınız kaldı. Bir sonraki dönem ödemenizi ' + sTarihTR(odeme) + ' tarihine kadar tamamlayabilirsiniz.'; }
 
 // Danışan ekranında sürekli görünen uyarı (bayrak gerektirmez)
@@ -1924,7 +1927,7 @@ function seansEkstraMetni(s0) { // ödemesiz devam eden danışana gösterilen k
 function seansMesajBicimle(sablon, s0, ad) {
   const s = sNormal(s0);
   const m = (sablon && String(sablon).trim()) ? String(sablon) : SEANS_MSG_TAMAM;
-  return m.replace(/\{tarih\}/g, sTarihTR(s.odeme)).replace(/\{ad\}/g, ad || '');
+  return m.replace(/\{tarih\}/g, sTarihTR(s.odeme)).replace(/\{ad\}/g, ad || '').replace(/\{ekstra\}/g, String(s.ekstra || 0));
 }
 function seansUyariMetni(s0, sablon, ad) {
   const s = sNormal(s0);
@@ -1934,12 +1937,16 @@ function seansUyariMetni(s0, sablon, ad) {
   return null;
 }
 // Her gün 13:00'te çalışan bildirim kuralı: gönderilecek metin ya da null
-function seansBildirimMesaji(s0, bugun, sablon, ad) {
+function seansBildirimMesaji(s0, bugun, sablon, ad, sablonEkstra) {
   const s = sNormal(s0);
-  if (!s.paket || s.bil.gun === bugun) return null;           // bugün zaten gitti
+  if (!s.paket || s.bildirimKapali || s.bil.gun === bugun) return null;           // kapalıysa ya da bugün zaten gittiyse gönderme
   // "son 1 seans hakkı" bildirimi kaldırıldı; yalnızca 4. seans tamamlanınca bildirim gider
   if (s.hak === 0) {
     const gecti = s.odeme ? sGunFarki(bugun, s.odeme) < 0 : true;
+    if (s.ekstra > 0) {                                                            // ödemesiz devam: yeni ekstra seansta ya da ödeme tarihi geçince
+      if (s.ekstra > (s.bil.ekstra || 0) || gecti) return seansMesajBicimle((sablonEkstra && String(sablonEkstra).trim()) ? sablonEkstra : SEANS_MSG_EKSTRA, s, ad);
+      return null;
+    }
     if (!s.bil.tamam || gecti) return seansMesajBicimle(sablon, s, ad);          // ilk gün 1 kez, sonra ödeme tarihi geçince her gün
   }
   return null;
@@ -1948,9 +1955,11 @@ function seansBildirimMesaji(s0, bugun, sablon, ad) {
 function seansBildirimIsaretle(s0, bugun) {
   const s = sNormal(sKopya(s0)); s.bil.gun = bugun;
   if (s.hak === 1) s.bil.son1 = true;
-  if (s.hak === 0) s.bil.tamam = true;
+  if (s.hak === 0) { s.bil.tamam = true; s.bil.ekstra = s.ekstra; }
   return s;
 }
+// Danışana özel bildirim gönderimini aç/kapat (mazeret vb.)
+function seansBildirimAnahtar(s0, kapali) { const s = sNormal(sKopya(s0)); s.bildirimKapali = kapali === true; return s; }
 // ===== SEANS ÇEKİRDEĞİ SONU =====
 
 // "Enis'in Listesi", "Ayşe'nin Listesi": ünlü uyumuna göre tamlama eki
@@ -2004,12 +2013,29 @@ function seansKartiAdmin(d) {
       </div>
       <button ${odemeBekliyor ? '' : 'disabled'} onclick="seansIslem(${d.id},'ekstra')" style="width:100%;margin-top:6px;padding:11px 8px;font-size:13px;font-weight:700;border:none;border-radius:var(--radius,12px);background:#c0392b;color:white;cursor:pointer;${odemeBekliyor ? '' : 'opacity:0.35;'}">➕ Ekstra Seans${s.ekstra > 0 ? ' (' + s.ekstra + ')' : ''}</button>
       ${s.paket && s.hak > 0 && s.sonraki ? `<div style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--renk-metin2);"><span style="flex:1;">Sonraki seans tarihini elle değiştir</span><input type="date" value="${s.sonraki}" onchange="seansIslem(${d.id},'tarih',this.value)" style="padding:5px 8px;border:1.5px solid var(--renk-sinir);border-radius:8px;font-size:12px;background:var(--renk-kart,white);color:var(--renk-metin);"/></div>` : ''}
+      <div style="display:flex;align-items:center;gap:8px;margin-top:10px;padding:9px 10px;border-radius:10px;background:${s.bildirimKapali ? '#fdecea' : 'var(--renk-ana-acik)'};">
+        <div style="flex:1;font-size:12px;line-height:1.4;color:var(--renk-metin);"><b>${s.bildirimKapali ? '🔇 Telefon bildirimi kapalı' : '🔔 Telefon bildirimi açık'}</b><br><span style="color:var(--renk-metin2);">${s.bildirimKapali ? 'Bu danışana hatırlatma gitmez (mazeret vb.)' : 'Ödeme hatırlatmaları gider'}</span></div>
+        <button onclick="seansBildirimAnahtarla(${d.id})" style="background:white;border:1.5px solid var(--renk-sinir);border-radius:8px;padding:7px 10px;font-size:12px;font-weight:600;cursor:pointer;color:var(--renk-metin);">${s.bildirimKapali ? 'Aç' : 'Kapat'}</button>
+      </div>
       ${s.onceki ? `<button onclick="seansIslem(${d.id},'geri')" style="width:100%;margin-top:10px;background:none;border:1.5px dashed var(--renk-sinir);border-radius:10px;padding:9px;font-size:12px;color:var(--renk-metin2);cursor:pointer;">↩ Son işlemi geri al</button>` : ''}
       ${log ? `<details style="margin-top:10px;"><summary style="font-size:12px;font-weight:600;color:var(--renk-metin2);cursor:pointer;">Son işlemler</summary><div style="margin-top:6px;">${log}</div></details>` : ''}
     </div>
   </div>`;
 }
 
+async function seansBildirimAnahtarla(id) {
+  const d = danisanlar.find(c => c.id === id); if (!d) return;
+  try {
+    const sinirlar = await sinirlarTazeBirlestir(id, d.sinirlar, {});
+    const s0 = sinirlar._seans || seansBos();
+    const yeni = seansBildirimAnahtar(s0, !sNormal(s0).bildirimKapali);
+    sinirlar._seans = yeni;
+    const res = await sbPatch('danisanlar', `id=eq.${id}`, { sinirlar });
+    if (!Array.isArray(res) || !res.length) { bildirimGoster('Kaydedilemedi, tekrar deneyin.', 'uyari', 3500); return; }
+    d.sinirlar = sinirlar; detayIcerigiOlustur(d);
+    bildirimGoster(yeni.bildirimKapali ? '🔇 Bu danışana bildirim gönderilmeyecek' : '🔔 Bildirimler tekrar açıldı', 'basarili', 3000);
+  } catch (err) { bildirimGoster('Bağlantı hatası, tekrar deneyin.', 'uyari', 3500); }
+}
 function seansListeEtiketi(d) {
   const s = sNormal((d.sinirlar || {})._seans);
   if (s.gun === null && !s.paket) return '';
@@ -2226,7 +2252,7 @@ function profilBildirimBolumuOlustur() {
 }
 
 // ===== DİYETİSYEN BİLDİRİM AYARLARI =====
-function bildirimAyarVarsayilan() { return { acik: true, saat: '13:00', mesajTamam: SEANS_MSG_TAMAM }; }
+function bildirimAyarVarsayilan() { return { acik: true, saat: '13:00', mesajTamam: SEANS_MSG_TAMAM, mesajEkstra: SEANS_MSG_EKSTRA }; }
 function bildirimAyarOlustur() {
   const el = e('bildirim-ayar-bolum'); if (!el) return;
   const b = Object.assign(bildirimAyarVarsayilan(), ayarlar.bildirim || {});
@@ -2235,7 +2261,8 @@ function bildirimAyarOlustur() {
     const t = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
     saatler += `<option value="${t}" ${t === b.saat ? 'selected' : ''}>${t}</option>`;
   }
-  const mesaj = String(b.mesajTamam || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const kacis = v => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const mesaj = kacis(b.mesajTamam), mesajEkstra = kacis(b.mesajEkstra || SEANS_MSG_EKSTRA);
   el.innerHTML = `<div class="ayar-bolum"><div class="ayar-baslik">🔔 Bildirim Ayarları</div><div style="padding:14px;">
     <div class="ayar-satir" style="padding-left:0;padding-right:0;">
       <div><div class="ayar-etiket">Otomatik bildirimler</div><div class="ayar-aciklama">Kapatırsanız danışanlara telefon bildirimi gitmez</div></div>
@@ -2246,19 +2273,23 @@ function bildirimAyarOlustur() {
     <div class="alan-grubu"><div class="alan-etiket">4 seans tamamlanınca giden mesaj</div>
       <textarea class="giris-alani" id="bildirim-mesaj-tamam" rows="4" maxlength="300" style="resize:vertical;line-height:1.5;">${mesaj}</textarea>
       <div style="font-size:11px;color:var(--renk-metin2);margin-top:4px;line-height:1.5;">İsterseniz yazının içine <b>{ad}</b> (danışanın adı) ve <b>{tarih}</b> (tahmini ödeme tarihi) ekleyebilirsiniz. Örnek: Merhaba {ad}, ödemenizi {tarih} tarihine kadar yapabilirsiniz.</div></div>
+    <div class="alan-grubu"><div class="alan-etiket">Ekstra seansta giden mesaj (ödeme yapılmadan devam edenler)</div>
+      <textarea class="giris-alani" id="bildirim-mesaj-ekstra" rows="4" maxlength="300" style="resize:vertical;line-height:1.5;">${mesajEkstra}</textarea>
+      <div style="font-size:11px;color:var(--renk-metin2);margin-top:4px;line-height:1.5;"><b>{ekstra}</b> yazılan yere kaçıncı ekstra seansta olduğu (1, 2, 3...), <b>{ad}</b> ve <b>{tarih}</b> de kullanılabilir.</div></div>
     <div style="display:flex;gap:8px;"><button class="btn-ana" style="flex:1;" onclick="bildirimAyarKaydet()">Kaydet</button>
       <button class="btn-ikincil" style="flex:1;" onclick="bildirimMesajVarsayilan()">Varsayılan mesaj</button></div>
     <div id="bildirim-ayar-mesaj" style="margin-top:8px;font-size:12px;text-align:center;"></div>
   </div></div>`;
 }
-function bildirimMesajVarsayilan() { const t = e('bildirim-mesaj-tamam'); if (t) t.value = SEANS_MSG_TAMAM; }
+function bildirimMesajVarsayilan() { const t = e('bildirim-mesaj-tamam'); if (t) t.value = SEANS_MSG_TAMAM; const x = e('bildirim-mesaj-ekstra'); if (x) x.value = SEANS_MSG_EKSTRA; }
 async function bildirimAyarKaydet() {
   const msg = e('bildirim-ayar-mesaj');
   const yaz = (t, renk) => { if (msg) { msg.textContent = t; msg.style.color = renk; } };
   const mesaj = (e('bildirim-mesaj-tamam').value || '').trim();
-  if (!mesaj) { yaz('Mesaj boş olamaz.', '#c0392b'); return; }
+  const mesajEkstra = (e('bildirim-mesaj-ekstra').value || '').trim();
+  if (!mesaj || !mesajEkstra) { yaz('Mesajlar boş olamaz.', '#c0392b'); return; }
   const eski = ayarlar.bildirim;
-  ayarlar.bildirim = { acik: e('bildirim-acik').checked, saat: e('bildirim-saat').value, mesajTamam: mesaj };
+  ayarlar.bildirim = { acik: e('bildirim-acik').checked, saat: e('bildirim-saat').value, mesajTamam: mesaj, mesajEkstra: mesajEkstra };
   try {
     const r = await sbPatch('ayarlar', 'id=eq.1', { veri: { ...ayarlar, besinler: BESINLER } });
     if (!Array.isArray(r) || !r.length) throw new Error('kayit');
@@ -3875,7 +3906,7 @@ async function pushDurumYukle() {
   } catch (_) {}
   PUSH_YUKLENIYOR = false;
 }
-function pushRozet(id) { return PUSH_ACIK ? (PUSH_ACIK.has(id) ? '<span title="Bildirim açık" style="font-size:15px;margin-right:6px;">🔔</span>' : '<span title="Bildirim kapalı" style="font-size:15px;margin-right:6px;opacity:.35;">🔕</span>') : ''; }
+function pushRozet(id) { const dd = danisanlar.find(c => c.id === id); if (dd && dd.sinirlar && dd.sinirlar._seans && dd.sinirlar._seans.bildirimKapali === true) return '<span title="Bildirim gönderimi kapalı" style="font-size:15px;margin-right:6px;">🔇</span>'; return PUSH_ACIK ? (PUSH_ACIK.has(id) ? '<span title="Bildirim açık" style="font-size:15px;margin-right:6px;">🔔</span>' : '<span title="Bildirim kapalı" style="font-size:15px;margin-right:6px;opacity:.35;">🔕</span>') : ''; }
 function pushOzetHtml() {
   if (!(YETKI && YETKI.rol === 'admin')) return '';
   if (!PUSH_ACIK || Date.now() - PUSH_ZAMAN > 60000) pushDurumYukle();
